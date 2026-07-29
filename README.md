@@ -1,0 +1,43 @@
+# Phoenix Driving Sim
+
+A browser-based driving simulation of Downtown Phoenix, Arizona — real streets, buildings, and traffic signals from OpenStreetMap, with live traffic, pedestrians, cyclists, and switchable cameras.
+
+![stack](https://img.shields.io/badge/stack-Vite%20%2B%20React%20%2B%20React%20Three%20Fiber-orange)
+
+## Run it
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+```
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `W` / `S` | throttle / brake-reverse |
+| `A` / `D` | steer |
+| `Space` | handbrake |
+| `C` | cycle camera (chase → cockpit → cinematic) |
+| `M` | engine sound on/off |
+
+## The city
+
+Current build covers the **Downtown Core**: Fillmore St → Jackson St, 1st Ave → 3rd St (Central Ave & Van Buren at the origin). Map data is real OpenStreetMap data fetched via the Overpass API — road geometry, lane counts, one-ways, traffic signals, building footprints and heights, and the Valley Metro light-rail tracks.
+
+To re-fetch or change the area, edit `BBOX`/`ORIGIN` in `scripts/fetch-osm.mjs` and run:
+
+```bash
+npm run fetch-city
+```
+
+The rest of the metro is mapped out as a section-by-section roadmap in [`todo.md`](./todo.md).
+
+## How it works
+
+- `scripts/fetch-osm.mjs` — Overpass query → normalized city JSON (local meters)
+- `src/world/cityModel.ts` — JSON → lane graph, sidewalks, signal clusters, junctions, collision grid
+- `src/world/` — roads/markings, extruded buildings, palms, streetlights, mast-arm signals, sky/lighting
+- `src/vehicle/` — arcade car physics (building collision via circle-vs-polygon), 3 cameras
+- `src/traffic/` — shared path-following agent (`agent.ts`): pure-pursuit steering, signal obedience, lead-vehicle following; used by cars and cyclists; pedestrians walk sidewalks and cross on walk signals
+- `src/ui/HUD.tsx` — speedo, live minimap, controls

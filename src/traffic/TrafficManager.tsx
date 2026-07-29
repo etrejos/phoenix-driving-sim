@@ -1,0 +1,308 @@
+import { useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
+import * as THREE from "three";
+import {
+  spawnOnLane,
+  randomLane,
+  updateAgent,
+  tryLaneChange,
+  type Agent,
+  type Obstacle,
+} from "./agent";
+import { trafficState } from "./registry";
+import { emergencyUnits } from "./Emergency";
+import { playerState } from "../vehicle/PlayerCar";
+import { dayNight } from "../world/dayNight";
+
+const CAR_COUNT = 40;
+const CAR_COLORS = [
+  "#e8e8e8",
+  "#c0c5c9",
+  "#22252a",
+  "#8c1f28",
+  "#1f3f8c",
+  "#b8a888",
+  "#5a6e5a",
+  "#7a3f8c",
+  "#d97b29",
+];
+
+interface CarEntity {
+  agent: Agent;
+  group: THREE.Group;
+  blinkL: THREE.MeshStandardMaterial;
+  blinkR: THREE.MeshStandardMaterial;
+  active: boolean;
+}
+
+/** traffic density 0..1 for a given hour of day (0-24; Phoenix commute) */
+function rushDensity(t: number): number {
+  const h = ((t % 24) + 24) % 24;
+  if (h < 6) return 0.3;
+  if (h < 7) return 0.3 + ((h - 6) / 1) * 0.6;
+  if (h < 9.5) return 1;
+  if (h < 15.5) return 0.62;
+  if (h < 16.5) return 0.62 + ((h - 15.5) / 1) * 0.38;
+  if (h < 18.5) return 1;
+  if (h < 22) return 1 - ((h - 18.5) / 3.5) * 0.55;
+  return 0.45 - ((h - 22) / 2) * 0.15;
+}
+
+// shared across all traffic cars; emissiveIntensity is driven by the day/night cycle
+const trafficHeadMat = new THREE.MeshStandardMaterial({
+  color: "#fff6d8",
+  emissive: "#fff2c0",
+  emissiveIntensity: 0.3,
+});
+const trafficTailMat = new THREE.MeshStandardMaterial({
+  color: "#5a1010",
+  emissive: "#cc1a1a",
+  emissiveIntensity: 0.5,
+});
+
+interface Blinkers {
+  blinkL: THREE.MeshStandardMaterial;
+  blinkR: THREE.MeshStandardMaterial;
+}
+
+function buildCarGroup(
+  color: string,
+  geos: {
+    body: THREE.BufferGeometry;
+    cabin: THREE.BufferGeometry;
+    wheel: THREE.BufferGeometry;
+  },
+  wheelMat: THREE.Material,
+  blinkers: Blinkers,
+): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.35,
+    metalness: 0.5,
+  });
+  const body = new THREE.Mesh(geos.body, bodyMat);
+  body.position.y = 0.58;
+  body.castShadow = true;
+  g.add(body);
+  const cabin = new THREE.Mesh(
+    geos.cabin,
+    new THREE.MeshStandardMaterial({
+      color: "#1b2026",
+      roughness: 0.15,
+      metalness: 0.6,
+    }),
+  );
+  cabin.position.set(0, 1.05, 0.15);
+  g.add(cabin);
+  const tail = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 0.1, 0.06),
+    trafficTailMat,
+  );
+  tail.position.set(0, 0.62, -2.06);
+  g.add(tail);
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 0.1, 0.06),
+    trafficHeadMat,
+  );
+  head.position.set(0, 0.6, 2.08);
+  g.add(head);
+  // corner blinkers (amber); emissiveIntensity is pulsed per-car
+  const blinkGeo = new THREE.BoxGeometry(0.22, 0.1, 0.06);
+  for (const [sx, mat] of [
+    [-0.72, blinkers.blinkL],
+    [0.72, blinkers.blinkR],
+  ] as const) {
+    const f = new THREE.Mesh(blinkGeo, mat);
+    f.position.set(sx, 0.6, 2.09);
+    g.add(f);
+    const r = new THREE.Mesh(blinkGeo, mat);
+    r.position.set(sx, 0.62, -2.09);
+    g.add(r);
+  }
+  for (const [wx, wz] of [
+    [-0.78, -1.3],
+    [0.78, -1.3],
+    [-0.78, 1.3],
+    [0.78, 1.3],
+  ] as const) {
+    const w = new THREE.Mesh(geos.wheel, wheelMat);
+    w.position.set(wx, 0.32, wz);
+    g.add(w);
+  }
+  return g;
+}
+
+export function TrafficManager() {
+  const cars = useRef<CarEntity[]>([]);
+
+  const geos = useMemo(() => {
+    const wheel = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 10);
+    wheel.rotateZ(Math.PI / 2);
+    return {
+      body: new THREE.BoxGeometry(1.76, 0.55, 4.15),
+      cabin: new THREE.BoxGeometry(1.5, 0.48, 1.9),
+      wheel,
+    };
+  }, []);
+  const wheelMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: "#151617", roughness: 0.9 }),
+    [],
+  );
+
+  const entities = useMemo(() => {
+    const arr: CarEntity[] = [];
+    for (let i = 0; i < CAR_COUNT; i++) {
+      const lane = randomLane();
+      const agent = spawnOnLane(lane);
+      const color = CAR_COLORS[i % CAR_COLORS.length];
+      const blinkL = new THREE.MeshStandardMaterial({
+        color: "#3a2a10",
+        emissive: "#ffb020",
+        emissiveIntensity: 0,
+      });
+      const blinkR = blinkL.clone();
+      const group = buildCarGroup(color, geos, wheelMat, { blinkL, blinkR });
+      group.position.copy(agent.pos);
+      group.rotation.y = agent.heading;
+      arr.push({ agent, group, blinkL, blinkR, active: true });
+    }
+    cars.current = arr;
+    return arr;
+  }, [geos, wheelMat]);
+
+  useFrame((_, rawDt) => {
+    const dt = Math.min(rawDt, 0.06);
+    const list = cars.current;
+
+    // --- rush-hour density: retire/reappear cars only while unseen ---
+    const targetActive = Math.max(
+      6,
+      Math.round(list.length * rushDensity(dayNight.t)),
+    );
+    list.forEach((c, i) => {
+      const dP = Math.hypot(
+        c.agent.pos.x - playerState.pos.x,
+        c.agent.pos.z - playerState.pos.z,
+      );
+      if (i >= targetActive && c.active && dP > 110) {
+        c.active = false;
+        c.group.visible = false;
+      } else if (i < targetActive && !c.active) {
+        if (dP > 90) {
+          let tries = 8;
+          do {
+            Object.assign(
+              c.agent,
+              spawnOnLane(randomLane(), Math.random(), c.agent.maxSpeedScale),
+            );
+          } while (
+            --tries > 0 &&
+            Math.hypot(
+              c.agent.pos.x - playerState.pos.x,
+              c.agent.pos.z - playerState.pos.z,
+            ) < 90
+          );
+          c.active = true;
+          c.group.visible = true;
+        }
+      }
+    });
+
+    const active = list.filter((c) => c.active);
+
+    // --- pull over for emergency units approaching from behind/alongside ---
+    for (const c of active) {
+      for (const u of emergencyUnits) {
+        const dx = c.agent.pos.x - u.pos.x,
+          dz = c.agent.pos.z - u.pos.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 26 * 26) continue;
+        const uFwdX = Math.sin(u.heading),
+          uFwdZ = Math.cos(u.heading);
+        if (dx * uFwdX + dz * uFwdZ > -4)
+          c.agent.yieldT = Math.max(c.agent.yieldT, 2.8);
+      }
+    }
+
+    const obstacles: Obstacle[] = [
+      {
+        pos: playerState.pos,
+        speed: Math.abs(playerState.speed),
+        heading: playerState.heading,
+      },
+      ...emergencyUnits.map((u) => ({
+        pos: u.pos,
+        speed: u.speed,
+        heading: u.heading,
+      })),
+      ...active.map((c) => ({
+        pos: c.agent.pos,
+        speed: c.agent.speed,
+        heading: c.agent.heading,
+      })),
+    ];
+    const allAgents = active.map((c) => c.agent);
+    const obstOffset = 1 + emergencyUnits.length;
+    active.forEach((c, i) => {
+      const others = obstacles.filter((_, j) => j !== i + obstOffset);
+      const ok = updateAgent(c.agent, dt, others, {
+        accel: 4.5,
+        brake: 9,
+        turnRate: 3.2,
+      });
+      if (!ok) {
+        const fresh = spawnOnLane(
+          randomLane(),
+          Math.random(),
+          c.agent.maxSpeedScale,
+        );
+        Object.assign(c.agent, fresh);
+      }
+      // occasional lane changes
+      c.agent.changeT -= dt;
+      if (c.agent.changeT <= 0) {
+        c.agent.changeT = 8 + Math.random() * 14;
+        tryLaneChange(c.agent, allAgents);
+      }
+      c.group.position.set(c.agent.pos.x, 0, c.agent.pos.z);
+      c.group.rotation.y = c.agent.heading;
+    });
+
+    // blinker pulse (~2.4 Hz while signaling)
+    const blinkOn = Math.floor(performance.now() / 210) % 2 === 0;
+    for (const c of active) {
+      c.blinkL.emissiveIntensity = c.agent.signal === 1 && blinkOn ? 2.6 : 0;
+      c.blinkR.emissiveIntensity = c.agent.signal === -1 && blinkOn ? 2.6 : 0;
+    }
+
+    const n = dayNight.night;
+    trafficHeadMat.emissiveIntensity = 0.3 + n * 2.4;
+    trafficTailMat.emissiveIntensity = 0.5 + n * 1.7;
+
+    trafficState.cars.length = active.length;
+    let leftYielding = 0,
+      leftPending = 0;
+    active.forEach((c, i) => {
+      const dot =
+        trafficState.cars[i] ?? (trafficState.cars[i] = { x: 0, z: 0 });
+      dot.x = c.agent.pos.x;
+      dot.z = c.agent.pos.z;
+      dot.h = c.agent.heading;
+      if (c.agent.leftTurn) {
+        leftPending++;
+        if (c.agent.speed < 1.5) leftYielding++;
+      }
+    });
+    trafficState.leftYielding = leftYielding;
+    trafficState.leftPending = leftPending;
+  });
+
+  return (
+    <group>
+      {entities.map((e, i) => (
+        <primitive key={i} object={e.group} />
+      ))}
+    </group>
+  );
+}

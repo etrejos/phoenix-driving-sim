@@ -1,0 +1,626 @@
+import rawData from "../assets/city/downtown-core.json";
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export interface RoadRaw {
+  id: number;
+  name: string | null;
+  kind: string;
+  oneway: number;
+  lanes: number | null;
+  cycleway?: string | null;
+  maxspeed: number;
+  nodeIds: number[];
+  points: [number, number][];
+}
+export interface BuildingRaw {
+  id: number;
+  name: string | null;
+  type: string;
+  height: number;
+  footprint: [number, number][];
+}
+export interface SignalRaw {
+  id: number;
+  x: number;
+  z: number;
+}
+export interface RailRaw {
+  id: number;
+  points: [number, number][];
+}
+
+export interface LaneEvent {
+  x: number;
+  z: number;
+  clusterId: number;
+  axis: "NS" | "EW";
+}
+
+export interface Lane {
+  id: string;
+  roadId: number;
+  kind: string;
+  dir: 1 | -1;
+  laneIndex: number;
+  points: Vec2[]; // subdivided (~3 m) polyline, in travel direction
+  speedLimit: number; // m/s
+  events: LaneEvent[]; // signal stops, in order of travel
+  startNodeId: number;
+  endNodeId: number;
+  drivable: boolean; // false for alleys/service (render only)
+}
+
+export interface Road {
+  id: number;
+  name: string | null;
+  kind: string;
+  oneway: number;
+  cycleway: string | null;
+  width: number;
+  points: Vec2[];
+  nodeIds: number[];
+}
+
+export interface SignalCluster {
+  id: number;
+  x: number;
+  z: number;
+  signals: { x: number; z: number }[];
+  offset: number; // seconds, phase offset
+}
+
+export interface Junction {
+  nodeId: number;
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export interface CityModel {
+  roads: Road[];
+  lanes: Lane[];
+  buildings: BuildingRaw[];
+  clusters: SignalCluster[];
+  junctions: Junction[];
+  rail: { id: number; points: Vec2[] }[];
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  /** nodeId -> lane indices that can be ENTERED from that node */
+  lanesFromNode: Map<number, Lane[]>;
+  /** nodeId -> road indices passing through it */
+  roadsAtNode: Map<number, Road[]>;
+  collisionGrid: Map<string, BuildingRaw[]>;
+  gridCell: number;
+}
+
+const LANE_W = 3.2;
+const SIDEWALK_W = 2.6;
+
+function roadWidth(kind: string, lanes: number | null, oneway: number): number {
+  if (lanes && lanes > 0) return lanes * LANE_W + 1;
+  switch (kind) {
+    case "primary":
+      return oneway ? 11 : 14;
+    case "secondary":
+      return oneway ? 10 : 13;
+    case "tertiary":
+      return 10;
+    case "residential":
+    case "unclassified":
+      return 8;
+    case "service":
+      return 5;
+    default:
+      return 8;
+  }
+}
+
+function lanesPerDirection(
+  kind: string,
+  lanes: number | null,
+  oneway: number,
+): number {
+  if (oneway) return lanes && lanes > 0 ? lanes : 2;
+  if (lanes && lanes > 0) return Math.max(1, Math.floor(lanes / 2));
+  switch (kind) {
+    case "primary":
+    case "secondary":
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+const v = (x: number, z: number): Vec2 => ({ x, z });
+const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.z - b.z);
+
+/** Subdivide a polyline so no segment exceeds maxSeg. */
+function subdivide(pts: Vec2[], maxSeg = 3): Vec2[] {
+  if (pts.length < 2) return pts;
+  const out: Vec2[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1],
+      b = pts[i];
+    const d = dist(a, b);
+    const n = Math.max(1, Math.ceil(d / maxSeg));
+    for (let k = 1; k <= n; k++)
+      out.push(v(a.x + ((b.x - a.x) * k) / n, a.z + ((b.z - a.z) * k) / n));
+  }
+  return out;
+}
+
+/** Offset a polyline sideways. offset > 0 = right of travel direction. */
+export function offsetPolyline(pts: Vec2[], offset: number): Vec2[] {
+  if (pts.length < 2) return pts.slice();
+  const out: Vec2[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const pPrev = pts[Math.max(0, i - 1)];
+    const pNext = pts[Math.min(pts.length - 1, i + 1)];
+    let dx = pNext.x - pPrev.x,
+      dz = pNext.z - pPrev.z;
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len;
+    dz /= len;
+    // right normal of (dx, dz) is (-dz, dx)
+    out.push(v(p.x - dz * offset, p.z + dx * offset));
+  }
+  return out;
+}
+
+/** Bearing in degrees: 0 = north(-z), 90 = east(+x). */
+function bearingDeg(a: Vec2, b: Vec2): number {
+  return ((Math.atan2(b.x - a.x, -(b.z - a.z)) * 180) / Math.PI + 360) % 360;
+}
+
+function axisOf(bearing: number): "NS" | "EW" {
+  const b = bearing % 180;
+  return b < 45 || b > 135 ? "NS" : "EW";
+}
+
+function buildModel(): CityModel {
+  const data = rawData as unknown as {
+    roads: RoadRaw[];
+    buildings: BuildingRaw[];
+    signals: SignalRaw[];
+    crossings: SignalRaw[];
+    rail: RailRaw[];
+  };
+
+  const signalByNode = new Map<number, SignalRaw>(
+    data.signals.map((s) => [s.id, s]),
+  );
+
+  // --- Signal clusters (greedy merge within 45 m) ---
+  const clusters: SignalCluster[] = [];
+  const clusterOf = new Map<number, number>(); // signal nodeId -> cluster id
+  for (const s of data.signals) {
+    let best: SignalCluster | null = null;
+    let bestD = 45;
+    for (const c of clusters) {
+      const d = Math.hypot(c.x - s.x, c.z - s.z);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best) {
+      best.signals.push({ x: s.x, z: s.z });
+      best.x = best.signals.reduce((a, p) => a + p.x, 0) / best.signals.length;
+      best.z = best.signals.reduce((a, p) => a + p.z, 0) / best.signals.length;
+      clusterOf.set(s.id, best.id);
+    } else {
+      const id = clusters.length;
+      clusters.push({
+        id,
+        x: s.x,
+        z: s.z,
+        signals: [{ x: s.x, z: s.z }],
+        offset: (id * 17.3) % 62,
+      });
+      clusterOf.set(s.id, id);
+    }
+  }
+
+  // --- Node degree across road ways (junction detection) ---
+  const roadsAtNode = new Map<number, Road[]>();
+  const roads: Road[] = [];
+  const drivableKinds = new Set([
+    "primary",
+    "secondary",
+    "tertiary",
+    "residential",
+    "unclassified",
+    "living_street",
+  ]);
+
+  for (const r of data.roads) {
+    const road: Road = {
+      id: r.id,
+      name: r.name,
+      kind: r.kind,
+      oneway: r.oneway,
+      cycleway: r.cycleway ?? null,
+      width: roadWidth(r.kind, r.lanes, r.oneway),
+      points: r.points.map(([x, z]) => v(x, z)),
+      nodeIds: r.nodeIds,
+    };
+    roads.push(road);
+    for (const nid of r.nodeIds) {
+      const arr = roadsAtNode.get(nid) || [];
+      arr.push(road);
+      roadsAtNode.set(nid, arr);
+    }
+  }
+
+  // --- Junctions: 3+ ways meet, or the street identity changes (different name/kind) ---
+  const junctions: Junction[] = [];
+  const junctionNodes = new Set<number>();
+  for (const [nid, rs] of roadsAtNode) {
+    const ids = new Set(rs.map((r) => r.id));
+    if (ids.size < 2) continue;
+    const names = new Set(rs.map((r) => r.name).filter(Boolean));
+    const kinds = new Set(rs.map((r) => r.kind));
+    const isJunction = ids.size >= 3 || names.size > 1 || kinds.size > 1;
+    if (!isJunction) continue;
+    junctionNodes.add(nid);
+    const radius = Math.max(...rs.map((r) => r.width)) / 2 + 0.5;
+    junctions.push({
+      nodeId: nid,
+      x: rs[0] && getNodePos(rs[0], nid).x,
+      z: rs[0] && getNodePos(rs[0], nid).z,
+      radius,
+    });
+  }
+
+  function getNodePos(road: Road, nid: number): Vec2 {
+    const i = road.nodeIds.indexOf(nid);
+    return road.points[Math.max(0, i)] ?? road.points[0];
+  }
+
+  // --- Lanes ---
+  const lanes: Lane[] = [];
+  const lanesFromNode = new Map<number, Lane[]>();
+
+  for (let ri = 0; ri < data.roads.length; ri++) {
+    const r = data.roads[ri];
+    const road = roads[ri];
+    const drivable = drivableKinds.has(r.kind);
+    const center = subdivide(road.points, 3);
+    const perDir = lanesPerDirection(r.kind, r.lanes, r.oneway);
+
+    const makeLane = (dir: 1 | -1, laneIndex: number, offset: number): Lane => {
+      let pts = offsetPolyline(center, dir === 1 ? offset : -offset);
+      if (dir === -1) pts = pts.slice().reverse();
+      // Signal events along this lane (in travel order)
+      const nodeOrder = dir === 1 ? r.nodeIds : r.nodeIds.slice().reverse();
+      const events: LaneEvent[] = [];
+      // map polyline index for a node: node i in nodeIds corresponds to subdivided position;
+      // find nearest subdivided point to the raw node point
+      for (const nid of nodeOrder) {
+        const sig = signalByNode.get(nid);
+        if (!sig) continue;
+        const cid = clusterOf.get(nid);
+        if (cid === undefined) continue;
+        // bearing at that node along travel
+        const rawIdx = r.nodeIds.indexOf(nid);
+        const i0 = dir === 1 ? rawIdx - 1 : rawIdx;
+        const i1 = dir === 1 ? rawIdx : rawIdx - 1;
+        const last = road.points.length - 1;
+        const p0 = road.points[Math.max(0, Math.min(last, i0))];
+        const p1 = road.points[Math.max(0, Math.min(last, i1))];
+        const ax = axisOf(bearingDeg(p0, p1));
+        events.push({ x: sig.x, z: sig.z, clusterId: cid, axis: ax });
+      }
+      const lane: Lane = {
+        id: `${r.id}:${dir}:${laneIndex}`,
+        roadId: r.id,
+        kind: r.kind,
+        dir,
+        laneIndex,
+        points: pts,
+        speedLimit: r.maxspeed,
+        events,
+        startNodeId: dir === 1 ? r.nodeIds[0] : r.nodeIds[r.nodeIds.length - 1],
+        endNodeId: dir === 1 ? r.nodeIds[r.nodeIds.length - 1] : r.nodeIds[0],
+        drivable,
+      };
+      return lane;
+    };
+
+    if (r.oneway !== 0) {
+      const dir = (r.oneway === 1 ? 1 : -1) as 1 | -1;
+      const n = perDir;
+      for (let i = 0; i < n; i++) {
+        // lanes fan out from center: lane 0 nearest center... for oneway, lane 0 = leftmost
+        const off = (i - (n - 1) / 2) * LANE_W;
+        lanes.push(makeLane(dir, i, dir === 1 ? -off : -off));
+      }
+    } else {
+      for (let i = 0; i < perDir; i++) {
+        const off = (i + 0.5) * LANE_W;
+        lanes.push(makeLane(1, i, off)); // forward, right side
+        lanes.push(makeLane(-1, i, off)); // backward, their right side
+      }
+    }
+  }
+
+  for (const lane of lanes) {
+    if (!lane.drivable) continue;
+    const arr = lanesFromNode.get(lane.startNodeId) || [];
+    arr.push(lane);
+    lanesFromNode.set(lane.startNodeId, arr);
+  }
+
+  // --- Bounds ---
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity;
+  for (const b of data.buildings) {
+    for (const [x, z] of b.footprint) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+    }
+  }
+  const pad = 40;
+  const bounds = {
+    minX: minX - pad,
+    maxX: maxX + pad,
+    minZ: minZ - pad,
+    maxZ: maxZ + pad,
+  };
+
+  // --- Collision grid for buildings ---
+  const gridCell = 24;
+  const collisionGrid = new Map<string, BuildingRaw[]>();
+  for (const b of data.buildings) {
+    let bMinX = Infinity,
+      bMaxX = -Infinity,
+      bMinZ = Infinity,
+      bMaxZ = -Infinity;
+    for (const [x, z] of b.footprint) {
+      bMinX = Math.min(bMinX, x);
+      bMaxX = Math.max(bMaxX, x);
+      bMinZ = Math.min(bMinZ, z);
+      bMaxZ = Math.max(bMaxZ, z);
+    }
+    for (
+      let cx = Math.floor(bMinX / gridCell);
+      cx <= Math.floor(bMaxX / gridCell);
+      cx++
+    ) {
+      for (
+        let cz = Math.floor(bMinZ / gridCell);
+        cz <= Math.floor(bMaxZ / gridCell);
+        cz++
+      ) {
+        const key = `${cx},${cz}`;
+        const arr = collisionGrid.get(key) || [];
+        arr.push(b);
+        collisionGrid.set(key, arr);
+      }
+    }
+  }
+
+  return {
+    roads,
+    lanes,
+    buildings: data.buildings,
+    clusters,
+    junctions,
+    rail: data.rail.flatMap((rw) => {
+      const pts = rw.points.map(([x, z]) => v(x, z));
+      return clipToBounds(pts, bounds, 150).map((run) => ({
+        id: rw.id,
+        points: run,
+      }));
+    }),
+    bounds,
+    lanesFromNode,
+    roadsAtNode,
+    collisionGrid,
+    gridCell,
+  };
+}
+
+/** Split a polyline into runs of consecutive points inside the (padded) bounds. */
+function clipToBounds(
+  points: Vec2[],
+  b: { minX: number; maxX: number; minZ: number; maxZ: number },
+  margin: number,
+): Vec2[][] {
+  const inside = (p: Vec2) =>
+    p.x >= b.minX - margin &&
+    p.x <= b.maxX + margin &&
+    p.z >= b.minZ - margin &&
+    p.z <= b.maxZ + margin;
+  const runs: Vec2[][] = [];
+  let cur: Vec2[] = [];
+  for (const p of points) {
+    if (inside(p)) cur.push(p);
+    else if (cur.length) {
+      runs.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) runs.push(cur);
+  return runs.filter((r) => r.length >= 2);
+}
+
+export const CITY = buildModel();
+
+// debug/verification aid
+(window as unknown as { __city: typeof CITY }).__city = CITY;
+
+/** Pick a continuation lane when arriving at `nodeId` from `fromLane`. */
+export function nextLane(
+  lane: Lane,
+  rand: () => number = Math.random,
+): Lane | null {
+  const candidates = CITY.lanesFromNode.get(lane.endNodeId);
+  if (!candidates || candidates.length === 0) return null;
+  // Prefer continuing on same-named road / straightest heading change
+  const endDir = dirAtEnd(lane);
+  let best: Lane | null = null;
+  let bestScore = -Infinity;
+  const scored: { lane: Lane; score: number }[] = [];
+  for (const c of candidates) {
+    if (c.roadId === lane.roadId && c.dir !== lane.dir) continue; // no U-turn onto same road
+    const startDir = dirAtStart(c);
+    const dot = endDir.x * startDir.x + endDir.z * startDir.z;
+    const sameRoad = c.roadId === lane.roadId ? 0.5 : 0;
+    const score = dot + sameRoad + rand() * 0.35;
+    scored.push({ lane: c, score });
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best ?? scored[0]?.lane ?? null;
+}
+
+function dirAtEnd(lane: Lane): Vec2 {
+  const n = lane.points.length;
+  const a = lane.points[Math.max(0, n - 2)],
+    b = lane.points[n - 1];
+  const dx = b.x - a.x,
+    dz = b.z - a.z;
+  const l = Math.hypot(dx, dz) || 1;
+  return { x: dx / l, z: dz / l };
+}
+function dirAtStart(lane: Lane): Vec2 {
+  const a = lane.points[0],
+    b = lane.points[Math.min(1, lane.points.length - 1)];
+  const dx = b.x - a.x,
+    dz = b.z - a.z;
+  const l = Math.hypot(dx, dz) || 1;
+  return { x: dx / l, z: dz / l };
+}
+
+/** Sidewalk polylines for a road (both sides). */
+export function sidewalksFor(road: Road): { left: Vec2[]; right: Vec2[] } {
+  const center = subdivide(road.points, 4);
+  const off = road.width / 2 + SIDEWALK_W / 2 + 0.6;
+  return {
+    left: offsetPolyline(center, -off),
+    right: offsetPolyline(center, off),
+  };
+}
+
+/** True if (x,z) at the given y is inside/close to a building taller than y. */
+export function occludedBelow(
+  x: number,
+  z: number,
+  y: number,
+  margin = 0.8,
+): boolean {
+  const cell = CITY.gridCell;
+  const cx = Math.floor(x / cell);
+  const cz = Math.floor(z / cell);
+  for (let gx = cx - 1; gx <= cx + 1; gx++) {
+    for (let gz = cz - 1; gz <= cz + 1; gz++) {
+      const list = CITY.collisionGrid.get(`${gx},${gz}`);
+      if (!list) continue;
+      for (const b of list) {
+        if (b.height <= y) continue;
+        const fp = b.footprint;
+        let inside = false;
+        for (let i = 0, j = fp.length - 1; i < fp.length; j = i++) {
+          const [xi, zi] = fp[i];
+          const [xj, zj] = fp[j];
+          if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi)
+            inside = !inside;
+        }
+        if (inside) return true;
+        if (margin > 0) {
+          for (let i = 0; i < fp.length; i++) {
+            const [ax, az] = fp[i];
+            const [bx, bz] = fp[(i + 1) % fp.length];
+            const abx = bx - ax,
+              abz = bz - az;
+            const len2 = abx * abx + abz * abz || 1e-9;
+            const t = Math.max(
+              0,
+              Math.min(1, ((x - ax) * abx + (z - az) * abz) / len2),
+            );
+            const dx = x - (ax + abx * t),
+              dz = z - (az + abz * t);
+            if (dx * dx + dz * dz < margin * margin) return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** True if (x,z) is inside a building footprint or within `margin` of one. */
+export function isBlocked(x: number, z: number, margin = 0.8): boolean {
+  const cell = CITY.gridCell;
+  const cx = Math.floor(x / cell);
+  const cz = Math.floor(z / cell);
+  for (let gx = cx - 1; gx <= cx + 1; gx++) {
+    for (let gz = cz - 1; gz <= cz + 1; gz++) {
+      const list = CITY.collisionGrid.get(`${gx},${gz}`);
+      if (!list) continue;
+      for (const b of list) {
+        const fp = b.footprint;
+        let inside = false;
+        for (let i = 0, j = fp.length - 1; i < fp.length; j = i++) {
+          const [xi, zi] = fp[i];
+          const [xj, zj] = fp[j];
+          if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi)
+            inside = !inside;
+        }
+        if (inside) return true;
+        if (margin > 0) {
+          for (let i = 0; i < fp.length; i++) {
+            const [ax, az] = fp[i];
+            const [bx, bz] = fp[(i + 1) % fp.length];
+            const abx = bx - ax,
+              abz = bz - az;
+            const len2 = abx * abx + abz * abz || 1e-9;
+            const t = Math.max(
+              0,
+              Math.min(1, ((x - ax) * abx + (z - az) * abz) / len2),
+            );
+            const dx = x - (ax + abx * t),
+              dz = z - (az + abz * t);
+            if (dx * dx + dz * dz < margin * margin) return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** Player spawn: midpoint of the drivable major-road lane nearest the origin. */
+export function findSpawn(): { x: number; z: number; heading: number } {
+  let best: Lane | null = null;
+  let bestD = Infinity;
+  for (const l of CITY.lanes) {
+    if (!l.drivable || l.points.length < 8) continue;
+    if (l.kind !== "primary" && l.kind !== "secondary" && l.kind !== "tertiary")
+      continue;
+    const mid = l.points[Math.floor(l.points.length / 2)];
+    const d = Math.hypot(mid.x, mid.z);
+    if (d < bestD) {
+      bestD = d;
+      best = l;
+    }
+  }
+  if (!best) return { x: 0, z: 30, heading: Math.PI };
+  const i = Math.floor(best.points.length / 2);
+  const a = best.points[i];
+  const b = best.points[Math.min(i + 2, best.points.length - 1)];
+  return { x: a.x, z: a.z, heading: Math.atan2(b.x - a.x, b.z - a.z) };
+}
+
+export { SIDEWALK_W, LANE_W };

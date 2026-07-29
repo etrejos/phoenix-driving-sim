@@ -1,0 +1,204 @@
+// Fetches OpenStreetMap data for downtown Phoenix via Overpass API (no key needed)
+// and normalizes it into src/assets/city/downtown-core.json (local meter coordinates).
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const OUT = join(__dirname, '../src/assets/city/downtown-core.json');
+
+// Downtown Phoenix: Fillmore St (N) -> Jackson St (S), 1st Ave (W) -> 3rd St (E)
+const BBOX = { south: 33.4448, west: -112.0789, north: 33.4577, east: -112.0635 };
+// Origin: Central Ave & Van Buren St
+const ORIGIN = { lat: 33.4514, lon: -112.074 };
+
+const QUERY = `
+[out:json][timeout:120][bbox:${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east}];
+(
+  way["highway"];
+  way["building"];
+  way["railway"="light_rail"];
+  node["highway"="traffic_signals"];
+  node["highway"="crossing"];
+);
+out body;
+>;
+out skel qt;
+`;
+
+const ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+];
+
+const M_PER_DEG_LAT = 111320;
+const M_PER_DEG_LON = M_PER_DEG_LAT * Math.cos((ORIGIN.lat * Math.PI) / 180);
+const toLocal = (lat, lon) => [
+  Math.round((lon - ORIGIN.lon) * M_PER_DEG_LON * 10) / 10,
+  Math.round(-(lat - ORIGIN.lat) * M_PER_DEG_LAT * 10) / 10,
+];
+
+function parseMaxspeed(raw, kind) {
+  if (raw) {
+    const m = /(\d+)/.exec(raw);
+    if (m) {
+      const v = parseInt(m[1], 10);
+      return /km/.test(raw) ? v / 3.6 : v * 0.44704; // mph default in US
+    }
+  }
+  switch (kind) {
+    case 'primary': return 15.6;
+    case 'secondary': return 13.4;
+    case 'tertiary': return 11.2;
+    case 'residential':
+    case 'unclassified': return 11.2;
+    default: return 6.7;
+  }
+}
+
+function defaultHeight(type, id) {
+  // Deterministic pseudo-random from id so re-fetches are stable
+  const h = Math.abs(Math.sin(id * 12.9898) * 43758.5453) % 1;
+  switch (type) {
+    case 'office': case 'commercial': return 14 + h * 30;
+    case 'apartments': case 'residential': return 9 + h * 12;
+    case 'hotel': return 20 + h * 35;
+    case 'parking': return 8 + h * 6;
+    case 'church': case 'civic': return 10 + h * 8;
+    default: return 8 + h * 18;
+  }
+}
+
+const HEADERS = {
+  'Content-Type': 'application/x-www-form-urlencoded',
+  'Accept': 'application/json',
+  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function tryEndpoint(ep) {
+  // Try POST first, then GET (some mirrors reject one or the other)
+  try {
+    const res = await fetch(ep, { method: 'POST', headers: HEADERS, body: 'data=' + encodeURIComponent(QUERY) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (e) {
+    console.error(`  POST failed: ${e.message}`);
+    const res = await fetch(`${ep}?data=${encodeURIComponent(QUERY)}`, { headers: HEADERS });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  }
+}
+
+async function fetchOSM() {
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    for (const ep of ENDPOINTS) {
+      console.log(`Querying ${ep} (attempt ${attempt}) ...`);
+      try {
+        return await tryEndpoint(ep);
+      } catch (e) {
+        lastErr = e;
+        console.error(`  failed: ${e.message}`);
+      }
+    }
+    if (attempt < 3) await sleep(8000 * attempt);
+  }
+  throw lastErr;
+}
+
+const SKIP_HIGHWAY = new Set(['footway', 'path', 'steps', 'pedestrian', 'construction', 'proposed', 'cycleway', 'bridleway', 'corridor', 'elevator']);
+
+function process(data) {
+  const nodes = new Map();
+  for (const el of data.elements) {
+    if (el.type === 'node') nodes.set(el.id, el);
+  }
+
+  const roads = [];
+  const buildings = [];
+  const rail = [];
+  const signals = [];
+  const crossings = [];
+
+  for (const el of data.elements) {
+    const tags = el.tags || {};
+
+    if (el.type === 'node') {
+      if (tags.highway === 'traffic_signals') {
+        const [x, z] = toLocal(el.lat, el.lon);
+        signals.push({ id: el.id, x, z });
+      } else if (tags.highway === 'crossing') {
+        const [x, z] = toLocal(el.lat, el.lon);
+        crossings.push({ id: el.id, x, z });
+      }
+      continue;
+    }
+    if (el.type !== 'way') continue;
+
+    const pts = el.nodes.filter((id) => nodes.has(id)).map((id) => {
+      const n = nodes.get(id);
+      return toLocal(n.lat, n.lon);
+    });
+    if (pts.length < 2) continue;
+
+    if (tags.highway) {
+      if (SKIP_HIGHWAY.has(tags.highway)) continue;
+      let oneway = 0;
+      if (tags.oneway === 'yes' || tags.oneway === '1' || tags.junction === 'roundabout') oneway = 1;
+      else if (tags.oneway === '-1') oneway = -1;
+      const lanes = tags.lanes ? parseInt(tags.lanes, 10) || null : null;
+      const cycleway = tags.cycleway || tags['cycleway:both'] || tags['cycleway:right'] || tags['cycleway:left'] || null;
+      roads.push({
+        id: el.id,
+        name: tags.name || null,
+        kind: tags.highway,
+        oneway,
+        lanes,
+        cycleway,
+        maxspeed: parseMaxspeed(tags.maxspeed, tags.highway),
+        nodeIds: el.nodes,
+        points: pts,
+      });
+    } else if (tags.building) {
+      if (pts.length < 4) continue;
+      let height = parseFloat(tags.height);
+      if (!height && tags['building:levels']) height = parseFloat(tags['building:levels']) * 3.2;
+      if (!height || !isFinite(height)) height = defaultHeight(tags.building, el.id);
+      // Drop closing duplicate point for footprint ring
+      const fp = pts.slice(0, -1);
+      if (fp.length < 3) continue;
+      buildings.push({
+        id: el.id,
+        name: tags.name || null,
+        type: tags.building,
+        height: Math.round(Math.min(height, 200) * 10) / 10,
+        footprint: fp,
+      });
+    } else if (tags.railway === 'light_rail') {
+      rail.push({ id: el.id, points: pts });
+    }
+  }
+
+  return {
+    meta: {
+      origin: ORIGIN,
+      bbox: BBOX,
+      generatedAt: new Date().toISOString(),
+      counts: { roads: roads.length, buildings: buildings.length, signals: signals.length, crossings: crossings.length, rail: rail.length },
+    },
+    roads,
+    buildings,
+    signals,
+    crossings,
+    rail,
+  };
+}
+
+const data = await fetchOSM();
+const model = process(data);
+mkdirSync(dirname(OUT), { recursive: true });
+writeFileSync(OUT, JSON.stringify(model));
+console.log('Wrote', OUT);
+console.log('Counts:', JSON.stringify(model.meta.counts));

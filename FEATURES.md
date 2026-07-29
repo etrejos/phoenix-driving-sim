@@ -1,0 +1,60 @@
+# Features
+
+Lightweight inventory of what's in the sim. Two views: what a player sees, and what a developer has for building/debugging. Keep this updated as things land.
+
+## User features
+
+### Driving
+- **Arcade driving model** — throttle/brake/steer, handbrake (Space), drift, collision with buildings (speed-based camera shake + thud)
+- **Three selectable cars** (V) — Coupe (fast/sharp), Sedan (balanced), Pickup (slow/tall); distinct speed, accel, steering, grip, body
+- **Cameras** (C) — chase, cockpit, cinematic orbit
+- **Controller support** — left stick steer, RT/LT throttle/brake, A handbrake, Y cycle car
+- **Drive replay** (R) — last 45 s replayed as a translucent ghost while you keep driving
+
+### The city
+- **Real downtown Phoenix** — streets, blocks, and building footprints from OpenStreetMap
+- **Day/night cycle** (T cycles speed: real-time / time-lapse / paused) — HUD clock, streetlights and headlights at night, light-rail crossing bells
+- **Heat-haze shimmer** — afternoon refraction wobble near the horizon
+- **Monsoon haboob events** — random dust storms: dust wall, orange fog, dimmed sun, wind audio, HUD warning
+- **Desert scenery** — palm trees, mountains (South Mountain, Piestewa, Camelback), golden-hour look
+
+### Traffic & signals
+- **Ambient traffic** with lane changes, turn signals, car-following, rush-hour density waves
+- **Signalized intersections** — PHX-style lead green arrows, then flashing-yellow permissive lefts, all-red clearance, light-rail preemption
+- **Left turns** — AI goes on the green arrow without yielding; on flashing yellow it creeps into the junction and gaps oncoming traffic
+- **Emergency vehicles** — police units with strobes + two-tone sirens; traffic pulls right and stops
+- **Valley Metro light rail** — trains on Washington/Jefferson with crossing bells and preemption
+- **Cyclists + scooters** — protected green bike lanes from OSM tags, downtown e-scooters
+- **Pedestrians** — sidewalk walking, signal-aware crossings (with PHX chirp/cuckoo audible beacons), jaywalking with near-miss dash/hesitate
+
+### Wanted system
+- **Stars (0–3)** — witnessed speeding (>38 mph) or crashing near a police unit raises your wanted level
+- **Pursuit** — wanted units route toward you, drive faster, and slow to corner tight; get caught = **citation −$250** and a star cleared; drive clean to cool off
+
+### Audio
+- Procedural engine hum, tire/skid, collision thud
+- City ambience (birds, distant traffic, wind), police sirens, signal beacons, crossing bells
+- M toggles all sound
+
+### HUD
+- Speedometer, clock, minimap (roads + traffic dots + trains), current car, camera mode
+- Wanted stars, citation flash, haboob warning, replay indicator, control hints
+
+## Developer features
+
+### Debug handles (window globals)
+- `__player` — pos/heading/vel/speed; teleport via `pos.set(x, 0, z)` (heading 0 = north/+z)
+- `__city` — lanes, clusters (signal events), buildings, lane graph
+- `__traffic` — ambient car dots, left-turn counters
+- `__emergency` / `__units` — police unit positions + full agent internals
+- `__bikes`, `__weather` (haboob state), `__wanted` (stars/citations), `__replay` (recorder buffer), `__daynight` (clock), `__signals` (signal clock; set `.t` to jump the cycle)
+
+### Conventions
+- Vehicle model front = local **+z**; world forward = `(sin heading, cos heading)`
+- `dayNight.t` = hour of day 0–24 (not a 0–1 fraction)
+- `isBlocked(x, z, margin)` takes a horizontal margin; height-aware occlusion = `occludedBelow(x, z, y, margin)`
+
+### Tooling
+- **OSM pipeline** — `scripts/fetch-osm.mjs` (Overpass → cached JSON in `src/data/`), city graph built in `src/world/cityModel.ts`
+- **Verification loop** — Playwright MCP: teleport player, force states via window handles, sample counters over time, screenshot
+- `npx tsc --noEmit` + `npm run build` as gates
