@@ -131,7 +131,7 @@ function process(data) {
         signals.push({ id: el.id, x, z });
       } else if (tags.highway === 'crossing') {
         const [x, z] = toLocal(el.lat, el.lon);
-        crossings.push({ id: el.id, x, z });
+        crossings.push({ id: el.id, x, z, signalized: tags['crossing:signals'] === 'yes' });
       }
       continue;
     }
@@ -157,6 +157,9 @@ function process(data) {
         oneway,
         lanes,
         cycleway,
+        turnLanes: tags['turn:lanes'] || null,
+        turnLanesForward: tags['turn:lanes:forward'] || null,
+        turnLanesBackward: tags['turn:lanes:backward'] || null,
         maxspeed: parseMaxspeed(tags.maxspeed, tags.highway),
         nodeIds: el.nodes,
         points: pts,

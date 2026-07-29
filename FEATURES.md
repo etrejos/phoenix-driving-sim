@@ -17,11 +17,14 @@ Lightweight inventory of what's in the sim. Two views: what a player sees, and w
 - **Heat-haze shimmer** — afternoon refraction wobble near the horizon
 - **Monsoon haboob events** — random dust storms: dust wall, orange fog, dimmed sun, wind audio, HUD warning
 - **Desert scenery** — palm trees, mountains (South Mountain, Piestewa, Camelback), golden-hour look
+- **Landmarks** — Chase Field (tan walls + white retractable-roof arc) and Mortgage Matchup Center (silver walls, white dome, Suns-purple rim band)
 
 ### Traffic & signals
 - **Ambient traffic** with lane changes, turn signals, car-following, rush-hour density waves
 - **Signalized intersections** — PHX-style lead green arrows, then flashing-yellow permissive lefts, all-red clearance, light-rail preemption
+- **Green-wave couplet** — Washington (westbound) and Jefferson (eastbound) signals are timed for progression at the 25 mph limit: catch one green, catch them all
 - **Left turns** — AI goes on the green arrow without yielding; on flashing yellow it creeps into the junction and gaps oncoming traffic
+- **Real-world phasing** — left-arrow lamps and protected phases only where OSM shows a left-turn lane; minor-street approaches are permissive-only. Audible crossing beacons only where OSM marks signalized crossings
 - **Emergency vehicles** — police units with strobes + two-tone sirens; traffic pulls right and stops
 - **Valley Metro light rail** — trains on Washington/Jefferson with crossing bells and preemption
 - **Cyclists + scooters** — protected green bike lanes from OSM tags, downtown e-scooters

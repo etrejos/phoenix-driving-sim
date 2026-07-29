@@ -211,6 +211,7 @@ function updateCrossingBeeps(dt: number, muted: boolean) {
   let best: { d: number; x: number; z: number; cuckoo: boolean } | null = null;
   for (let i = 0; i < CITY.clusters.length; i++) {
     const c = CITY.clusters[i];
+    if (!c.audible) continue; // no OSM crossing:signals beacon here
     const d = Math.hypot(c.x - px, c.z - pz);
     if (d > 55) continue;
     const ph = SIGNALS.phase(i);

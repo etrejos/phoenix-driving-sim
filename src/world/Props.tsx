@@ -255,6 +255,7 @@ interface SignalHeadRefs {
   axis: "NS" | "EW";
   mats: THREE.MeshStandardMaterial[]; // [red, yellow, green]
   arrow: THREE.MeshStandardMaterial; // left-turn arrow lamp
+  hasLeft: boolean; // approach has a dedicated left-turn lane (OSM)
 }
 
 function mastGeometry(armLen: number): THREE.BufferGeometry {
@@ -346,29 +347,33 @@ export function TrafficSignals() {
           lamp.position.set(cor.x + local.x, local.y, cor.z + local.z);
           g.add(lamp);
         }
-        // left-arrow lamp: small housing left of the main head (driver's left)
+        // left-arrow lamp: small housing left of the main head (driver's left),
+        // only where the approach really has a left-turn lane (OSM turn:lanes)
         const arrow = new THREE.MeshStandardMaterial({
           color: 0x151515,
           emissive: 0x2ecc71,
           emissiveIntensity: 0.08,
         });
-        const arrowLamp = new THREE.Mesh(
-          new THREE.SphereGeometry(0.1, 8, 8),
-          arrow,
-        );
-        const arrowPos = new THREE.Vector3(
-          armLen + 0.16,
-          5.6,
-          0.34,
-        ).applyAxisAngle(new THREE.Vector3(0, 1, 0), cor.rot);
-        arrowLamp.position.set(
-          cor.x + arrowPos.x,
-          arrowPos.y,
-          cor.z + arrowPos.z,
-        );
-        g.add(arrowLamp);
+        const hasLeft = c.leftLanes[cor.axis];
+        if (hasLeft) {
+          const arrowLamp = new THREE.Mesh(
+            new THREE.SphereGeometry(0.1, 8, 8),
+            arrow,
+          );
+          const arrowPos = new THREE.Vector3(
+            armLen + 0.16,
+            5.6,
+            0.34,
+          ).applyAxisAngle(new THREE.Vector3(0, 1, 0), cor.rot);
+          arrowLamp.position.set(
+            cor.x + arrowPos.x,
+            arrowPos.y,
+            cor.z + arrowPos.z,
+          );
+          g.add(arrowLamp);
+        }
 
-        heads.push({ clusterId: c.id, axis: cor.axis, mats, arrow });
+        heads.push({ clusterId: c.id, axis: cor.axis, mats, arrow, hasLeft });
       }
       groups.push(g);
     }
@@ -382,6 +387,7 @@ export function TrafficSignals() {
       h.mats[0].emissiveIntensity = st === "red" ? 2.4 : 0.08;
       h.mats[1].emissiveIntensity = st === "yellow" ? 2.4 : 0.08;
       h.mats[2].emissiveIntensity = st === "green" ? 2.4 : 0.08;
+      if (!h.hasLeft) continue; // no arrow lamp on this approach
       const lt = SIGNALS.leftState(h.clusterId, h.axis);
       if (lt === "green-arrow") {
         h.arrow.emissive.setHex(0x2ecc71);

@@ -1,7 +1,12 @@
 import { CITY } from "../world/cityModel";
 
 export type AxisState = "green" | "yellow" | "red";
-export type LeftState = "green-arrow" | "flash-yellow" | "yellow" | "red";
+export type LeftState =
+  | "green-arrow"
+  | "flash-yellow"
+  | "yellow"
+  | "red"
+  | "none";
 
 // Cycle (62 s): NS green 0-26, NS yellow 26-30, all-red 30-32,
 //               EW green 32-58, EW yellow 58-62... normalized below.
@@ -44,8 +49,11 @@ class SignalSystem {
   }
 
   /** Left-turn arrow channel: lead green arrow, then flashing yellow
-   *  (permissive, yield to oncoming) for the rest of the through green. */
+   *  (permissive, yield to oncoming) for the rest of the through green.
+   *  Approaches without a left-turn lane (OSM turn:lanes) get no arrow. */
   leftState(clusterId: number, axis: "NS" | "EW"): LeftState {
+    const c = CITY.clusters[clusterId];
+    if (!c || !c.leftLanes[axis]) return "none";
     const ph = this.phase(clusterId);
     const st = this.state(clusterId, axis);
     if (st === "green") {

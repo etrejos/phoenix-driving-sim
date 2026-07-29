@@ -12,6 +12,9 @@ export interface RoadRaw {
   oneway: number;
   lanes: number | null;
   cycleway?: string | null;
+  turnLanes?: string | null;
+  turnLanesForward?: string | null;
+  turnLanesBackward?: string | null;
   maxspeed: number;
   nodeIds: number[];
   points: [number, number][];
@@ -25,6 +28,7 @@ export interface BuildingRaw {
 }
 export interface SignalRaw {
   id: number;
+  signalized?: boolean; // crossings only: OSM crossing:signals=yes
   x: number;
   z: number;
 }
@@ -60,6 +64,9 @@ export interface Road {
   kind: string;
   oneway: number;
   cycleway: string | null;
+  turnLanes: string | null;
+  turnLanesForward: string | null;
+  turnLanesBackward: string | null;
   width: number;
   points: Vec2[];
   nodeIds: number[];
@@ -71,6 +78,10 @@ export interface SignalCluster {
   z: number;
   signals: { x: number; z: number }[];
   offset: number; // seconds, phase offset
+  /** does the approach on this axis have a dedicated left-turn lane */
+  leftLanes: { NS: boolean; EW: boolean };
+  /** audible ped beacon present (OSM crossing:signals nearby) */
+  audible: boolean;
 }
 
 export interface Junction {
@@ -220,8 +231,60 @@ function buildModel(): CityModel {
         z: s.z,
         signals: [{ x: s.x, z: s.z }],
         offset: (id * 17.3) % 62,
+        leftLanes: { NS: false, EW: false },
+        audible: true,
       });
       clusterOf.set(s.id, id);
+    }
+  }
+
+  // --- Green-wave progression on the Washington/Jefferson one-way couplet ---
+  // Real PHX couplets are timed for progression at the speed limit: consecutive
+  // intersections turn green in sequence along the direction of travel.
+  {
+    const V = 11.176; // m/s, the 25 mph limit on the couplet
+    const couplets: {
+      name: string;
+      travel: 1 | -1;
+      zMed: number;
+      xMin: number;
+      xMax: number;
+    }[] = [];
+    for (const [name, travel] of [
+      ["washington", -1], // westbound
+      ["jefferson", 1], // eastbound
+    ] as const) {
+      const zs: number[] = [];
+      let xMin = Infinity,
+        xMax = -Infinity;
+      for (const r of data.roads) {
+        if (!r.name || !r.name.toLowerCase().includes(name)) continue;
+        for (const [x, z] of r.points) {
+          zs.push(z);
+          if (x < xMin) xMin = x;
+          if (x > xMax) xMax = x;
+        }
+      }
+      if (zs.length < 8) continue;
+      zs.sort((a, b) => a - b);
+      couplets.push({
+        name,
+        travel,
+        zMed: zs[Math.floor(zs.length / 2)],
+        xMin,
+        xMax,
+      });
+    }
+    for (const c of clusters) {
+      for (const cp of couplets) {
+        if (Math.abs(c.z - cp.zMed) > 26) continue;
+        if (c.x < cp.xMin - 40 || c.x > cp.xMax + 40) continue;
+        // EW green onset is phase 32; choose offset so onset hits when a
+        // driver moving at V (from x=0 at t=0) reaches this cluster
+        const along = cp.travel * c.x; // distance along travel direction
+        c.offset = (((32 - along / V) % 62) + 62) % 62;
+        break;
+      }
     }
   }
 
@@ -244,6 +307,9 @@ function buildModel(): CityModel {
       kind: r.kind,
       oneway: r.oneway,
       cycleway: r.cycleway ?? null,
+      turnLanes: r.turnLanes ?? null,
+      turnLanesForward: r.turnLanesForward ?? null,
+      turnLanesBackward: r.turnLanesBackward ?? null,
       width: roadWidth(r.kind, r.lanes, r.oneway),
       points: r.points.map(([x, z]) => v(x, z)),
       nodeIds: r.nodeIds,
@@ -253,6 +319,53 @@ function buildModel(): CityModel {
       const arr = roadsAtNode.get(nid) || [];
       arr.push(road);
       roadsAtNode.set(nid, arr);
+    }
+  }
+
+  // --- Real-world left-turn lanes per cluster axis ---
+  // OSM turn:lanes tags where available; else assume major streets (primary/
+  // secondary) have left pockets at signals and minor streets don't.
+  {
+    const explicitLeft = (r: Road): boolean | null => {
+      const specs = [
+        r.turnLanes,
+        r.turnLanesForward,
+        r.turnLanesBackward,
+      ].filter((s): s is string => !!s);
+      if (!specs.length) return null;
+      return specs.some((s) => s.split("|").some((l) => l.includes("left")));
+    };
+    for (const road of roads) {
+      const lefty =
+        explicitLeft(road) ??
+        (road.kind === "primary" || road.kind === "secondary");
+      if (!lefty) continue;
+      for (let i = 0; i < road.nodeIds.length; i++) {
+        const cid = clusterOf.get(road.nodeIds[i]);
+        if (cid === undefined) continue;
+        const p0 = road.points[Math.max(0, i - 1)];
+        const p1 =
+          road.points[Math.min(road.points.length - 1, Math.max(1, i))];
+        clusters[cid].leftLanes[axisOf(bearingDeg(p0, p1))] = true;
+      }
+    }
+  }
+
+  // --- Audible ped beacons only where OSM marks signalized crossings ---
+  if (data.crossings.some((c) => c.signalized)) {
+    for (const c of clusters) c.audible = false;
+    for (const cr of data.crossings) {
+      if (!cr.signalized) continue;
+      let best: SignalCluster | null = null;
+      let bestD = 45;
+      for (const c of clusters) {
+        const d = Math.hypot(c.x - cr.x, c.z - cr.z);
+        if (d < bestD) {
+          bestD = d;
+          best = c;
+        }
+      }
+      if (best) best.audible = true;
     }
   }
 

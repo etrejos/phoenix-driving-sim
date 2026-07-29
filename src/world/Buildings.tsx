@@ -75,6 +75,23 @@ function sanitizeFootprint(fp: [number, number][]): [number, number][] | null {
   return clean;
 }
 
+/** Landmarks pulled out of the merged buckets for custom detailing. */
+type LandmarkKind = "chase" | "arena";
+const LANDMARKS: Record<string, LandmarkKind> = {
+  "Chase Field": "chase",
+  "Mortgage Matchup Center": "arena",
+};
+
+interface Landmark {
+  kind: LandmarkKind;
+  fp: [number, number][];
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  height: number;
+}
+
 function bucketFor(b: BuildingRaw): number {
   if (b.type === "parking" || b.type === "garage" || b.type === "garages")
     return 5;
@@ -85,13 +102,39 @@ function bucketFor(b: BuildingRaw): number {
 }
 
 export function Buildings() {
-  const { bucketMeshes, roofMesh } = useMemo(() => {
+  const { bucketMeshes, roofMesh, landmarkMeshes } = useMemo(() => {
     const perBucket: THREE.BufferGeometry[][] = BUCKETS.map(() => []);
     const roofs: THREE.BufferGeometry[] = [];
 
+    const landmarks: Landmark[] = [];
     for (const b of CITY.buildings) {
       const fp = sanitizeFootprint(b.footprint);
       if (!fp) continue;
+      const kind = b.name ? LANDMARKS[b.name] : undefined;
+      if (kind) {
+        let minX = Infinity,
+          maxX = -Infinity,
+          minZ = Infinity,
+          maxZ = -Infinity;
+        for (const [x, z] of fp) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+        landmarks.push({
+          kind,
+          fp,
+          minX,
+          maxX,
+          minZ,
+          maxZ,
+          // Chase Field's OSM height (73.7) reads as a tower; cap the walls,
+          // the big white roof reads as the landmark
+          height: kind === "chase" ? 26 : b.height,
+        });
+        continue;
+      }
       const shape = new THREE.Shape();
       fp.forEach(([x, z], i) => {
         if (i === 0) shape.moveTo(x, -z);
@@ -139,13 +182,114 @@ export function Buildings() {
     );
     roofMesh.receiveShadow = true;
 
-    return { bucketMeshes, roofMesh };
+    // --- landmarks: custom walls, big recognizable roofs ---
+    const landmarkMeshes: THREE.Mesh[] = [];
+    for (const lm of landmarks) {
+      const shape = new THREE.Shape();
+      lm.fp.forEach(([x, z], i) => {
+        if (i === 0) shape.moveTo(x, -z);
+        else shape.lineTo(x, -z);
+      });
+      shape.closePath();
+      const cx = (lm.minX + lm.maxX) / 2,
+        cz = (lm.minZ + lm.maxZ) / 2;
+      const w = lm.maxX - lm.minX,
+        d = lm.maxZ - lm.minZ;
+      const h = lm.height;
+
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: lm.kind === "chase" ? "#b08968" : "#cfd3d6",
+        roughness: 0.85,
+        metalness: lm.kind === "chase" ? 0.0 : 0.25,
+        side: THREE.DoubleSide,
+      });
+      const wall = new THREE.ExtrudeGeometry(shape, {
+        depth: h,
+        bevelEnabled: false,
+      });
+      wall.rotateX(-Math.PI / 2);
+      wall.computeVertexNormals();
+      const wallMesh = new THREE.Mesh(wall, wallMat);
+      wallMesh.castShadow = true;
+      wallMesh.receiveShadow = true;
+      landmarkMeshes.push(wallMesh);
+
+      const roofMat = new THREE.MeshStandardMaterial({
+        color: "#e9e6df",
+        roughness: 0.55,
+        metalness: 0.05,
+      });
+      const flatRoof = new THREE.ShapeGeometry(shape);
+      flatRoof.rotateX(-Math.PI / 2);
+      flatRoof.translate(0, h + 0.02, 0);
+      landmarkMeshes.push(new THREE.Mesh(flatRoof, roofMat));
+
+      if (lm.kind === "chase") {
+        // white retractable-roof arch along the longer axis
+        const alongX = w >= d;
+        const len = (alongX ? w : d) * 0.96;
+        const r = (alongX ? d : w) * 0.46;
+        const arch = new THREE.CylinderGeometry(
+          r,
+          r,
+          len,
+          24,
+          1,
+          true,
+          0,
+          Math.PI,
+        );
+        arch.rotateZ(Math.PI / 2); // cylinder axis -> x, opening faces down
+        arch.scale(1, 0.28, 1); // shallow arc, not a semicircular hangar
+        if (!alongX) arch.rotateY(Math.PI / 2);
+        const archMesh = new THREE.Mesh(arch, roofMat);
+        archMesh.position.set(cx, h, cz);
+        archMesh.castShadow = true;
+        landmarkMeshes.push(archMesh);
+      } else {
+        // arena: low white dome + Suns-purple band at the rim
+        const r = Math.min(w, d) * 0.46;
+        const dome = new THREE.SphereGeometry(
+          r,
+          28,
+          10,
+          0,
+          Math.PI * 2,
+          0,
+          Math.PI / 2,
+        );
+        dome.scale(1, 0.42, 1);
+        const domeMesh = new THREE.Mesh(dome, roofMat);
+        domeMesh.position.set(cx, h, cz);
+        domeMesh.castShadow = true;
+        landmarkMeshes.push(domeMesh);
+
+        const band = new THREE.TorusGeometry(r * 0.98, 0.55, 8, 36);
+        band.rotateX(Math.PI / 2);
+        const bandMesh = new THREE.Mesh(
+          band,
+          new THREE.MeshStandardMaterial({
+            color: "#5e4b8b",
+            emissive: "#7a5aa8",
+            emissiveIntensity: 0.5,
+            roughness: 0.5,
+          }),
+        );
+        bandMesh.position.set(cx, h * 0.82, cz);
+        landmarkMeshes.push(bandMesh);
+      }
+    }
+
+    return { bucketMeshes, roofMesh, landmarkMeshes };
   }, []);
 
   return (
     <group>
       {bucketMeshes.map((m, i) => (
         <primitive key={i} object={m} />
+      ))}
+      {landmarkMeshes.map((m, i) => (
+        <primitive key={`lm${i}`} object={m} />
       ))}
       <primitive object={roofMesh} />
     </group>
