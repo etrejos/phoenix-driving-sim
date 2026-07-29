@@ -44,6 +44,7 @@ Lightweight inventory of what's in the sim. Two views: what a player sees, and w
 
 ### HUD
 - Speedometer, clock, minimap (roads + traffic dots + trains), current car, camera mode
+- **Street-name readout** — current street + nearest cross street, updates as you drive (heading-aware at intersections)
 - Wanted stars, citation flash, haboob warning, replay indicator, control hints
 
 ## Developer features

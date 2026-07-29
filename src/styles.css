@@ -92,6 +92,30 @@ canvas { display: block; }
   text-shadow: 0 1px 4px rgba(0,0,0,0.8);
 }
 
+.hud-street {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  text-transform: uppercase;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.85);
+  pointer-events: none;
+}
+
+.hud-street .name {
+  font-size: 15px;
+  letter-spacing: 3px;
+  color: #f0ead8;
+}
+
+.hud-street .cross {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #b8ab8f;
+  margin-top: 2px;
+}
+
 .hud-citation {
   position: absolute;
   top: 18%;

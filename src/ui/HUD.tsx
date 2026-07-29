@@ -7,6 +7,7 @@ import { dayNight, formatClock } from "../world/dayNight";
 import { weather } from "../world/weather";
 import { wanted } from "../traffic/wanted";
 import { replay } from "../vehicle/ReplayGhost";
+import { streetAt } from "../world/streetNames";
 
 export function HUD() {
   const speed = useSim((s) => s.speedMph);
@@ -21,6 +22,8 @@ export function HUD() {
   const [stars, setStars] = useState(0);
   const [citation, setCitation] = useState(false);
   const [replaying, setReplaying] = useState(false);
+  const [street, setStreet] = useState<string | null>(null);
+  const [cross, setCross] = useState<string | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -30,6 +33,13 @@ export function HUD() {
       setStars(wanted.level);
       setCitation(performance.now() - wanted.citationAt < 4000);
       setReplaying(replay.playing);
+      const si = streetAt(
+        playerState.pos.x,
+        playerState.pos.z,
+        playerState.heading,
+      );
+      setStreet((s) => (s === si.street ? s : si.street));
+      setCross((c) => (c === si.cross ? c : si.cross));
     }, 500);
     return () => clearInterval(id);
   }, []);
@@ -117,6 +127,12 @@ export function HUD() {
         {timeSpeed === 1 && <span> ▸▸</span>}
         {timeSpeed === 2 && <span> ❚❚</span>}
       </div>
+      {street && (
+        <div className="hud-street">
+          <div className="name">{street}</div>
+          {cross && <div className="cross">near {cross}</div>}
+        </div>
+      )}
       <div className="hud-speed">
         <div className="value">{speed}</div>
         <div className="unit">MPH</div>
