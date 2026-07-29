@@ -19,6 +19,7 @@ Lightweight inventory of what's in the sim. Two views: what a player sees, and w
 - **Desert scenery** — palm trees, mountains (South Mountain, Piestewa, Camelback), golden-hour look
 - **Landmarks** — Chase Field (tan walls + white retractable-roof arc) and Mortgage Matchup Center (silver walls, white dome, Suns-purple rim band)
 - **Roosevelt Row arts district** — the city continues north past Fillmore to McDowell Rd: same streets/signals/traffic, plus procedural Southwest-style murals on corridor walls and the Roosevelt cycle track
+- **Curb parking** — side streets in Roosevelt Row are lined with parallel-parked cars you can crash into
 
 ### Traffic & signals
 - **Ambient traffic** with lane changes, turn signals, car-following, rush-hour density waves

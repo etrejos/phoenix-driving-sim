@@ -1,7 +1,8 @@
-import { Roads } from './Roads';
-import { Buildings } from './Buildings';
-import { Palms, Streetlights, TrafficSignals } from './Props';
-import { SceneEnvironment } from './Environment';
+import { Roads } from "./Roads";
+import { Buildings } from "./Buildings";
+import { Palms, Streetlights, TrafficSignals } from "./Props";
+import { ParkedCars } from "./ParkedCars";
+import { SceneEnvironment } from "./Environment";
 
 export function City() {
   return (
@@ -10,6 +11,7 @@ export function City() {
       <Roads />
       <Buildings />
       <Palms />
+      <ParkedCars />
       <Streetlights />
       <TrafficSignals />
     </group>

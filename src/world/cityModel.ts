@@ -92,6 +92,13 @@ export interface Junction {
   radius: number;
 }
 
+export interface ParkedCar {
+  x: number;
+  z: number;
+  heading: number;
+  color: number; // palette index
+}
+
 export interface CityModel {
   roads: Road[];
   lanes: Lane[];
@@ -106,6 +113,7 @@ export interface CityModel {
   roadsAtNode: Map<number, Road[]>;
   collisionGrid: Map<string, BuildingRaw[]>;
   gridCell: number;
+  parked: ParkedCar[];
 }
 
 const LANE_W = 3.2;
@@ -620,12 +628,156 @@ function buildModel(): CityModel {
     }
   }
 
+  // --- Parallel-parked cars along Roosevelt Row side streets ---
+  // Slots every ~7.4 m just outside the outer lane, skipping junctions,
+  // signal boxes, buildings, and duplicates; each is a collision footprint.
+  const parked: ParkedCar[] = [];
+  {
+    const PARKED_KINDS = new Set([
+      "residential",
+      "tertiary",
+      "unclassified",
+      "living_street",
+    ]);
+    const hash = (n: number) => Math.abs(Math.sin(n * 91.7) * 43758.5453) % 1;
+    const blockedNear = (x: number, z: number, margin: number): boolean => {
+      const cx = Math.floor(x / gridCell);
+      const cz = Math.floor(z / gridCell);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) {
+        for (let gz = cz - 1; gz <= cz + 1; gz++) {
+          const list = collisionGrid.get(`${gx},${gz}`);
+          if (!list) continue;
+          for (const b of list) {
+            const fp = b.footprint;
+            for (let i = 0; i < fp.length; i++) {
+              const [ax, az] = fp[i];
+              const [bx, bz] = fp[(i + 1) % fp.length];
+              const abx = bx - ax,
+                abz = bz - az;
+              const len2 = abx * abx + abz * abz || 1e-9;
+              const t = Math.max(
+                0,
+                Math.min(1, ((x - ax) * abx + (z - az) * abz) / len2),
+              );
+              const dx = x - (ax + abx * t),
+                dz = z - (az + abz * t);
+              if (dx * dx + dz * dz < margin * margin) return true;
+            }
+          }
+        }
+      }
+      return false;
+    };
+    for (const road of roads) {
+      if (!PARKED_KINDS.has(road.kind) || road.cycleway) continue;
+      let minZ = Infinity;
+      for (const p of road.points) minZ = Math.min(minZ, p.z);
+      if (minZ > -660) continue; // never enters Roosevelt Row (north of Fillmore)
+      const off = road.width / 2 + 1.15;
+      let acc = 0;
+      let slot = 0;
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const a = road.points[i],
+          b = road.points[i + 1];
+        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+        if (segLen < 1e-3) continue;
+        const dx = (b.x - a.x) / segLen,
+          dz = (b.z - a.z) / segLen;
+        let d = 7.4 - (acc % 7.4);
+        if (d >= 7.4) d = 0;
+        for (; d < segLen; d += 7.4) {
+          const px = a.x + dx * d,
+            pz = a.z + dz * d;
+          if (pz > -660) continue; // slot must be in Roosevelt Row
+          for (const side of [-1, 1]) {
+            const seed = road.id * 131 + slot * 17 + (side + 1) * 7;
+            slot++;
+            if (hash(seed) > 0.55) continue; // gaps
+            const sx = px - dz * off * side,
+              sz = pz + dx * off * side;
+            if (sz > -660) continue;
+            if (blockedNear(sx, sz, 1.5)) continue;
+            if (
+              junctions.some(
+                (j) => Math.hypot(j.x - sx, j.z - sz) < j.radius + 9,
+              )
+            )
+              continue;
+            if (clusters.some((c) => Math.hypot(c.x - sx, c.z - sz) < 12))
+              continue;
+            if (parked.some((p) => Math.hypot(p.x - sx, p.z - sz) < 5))
+              continue;
+            const heading = Math.atan2(dx, dz) + (hash(seed * 3) - 0.5) * 0.04;
+            const fx = Math.sin(heading),
+              fz = Math.cos(heading);
+            const rx = fz,
+              rz = -fx;
+            const hl = 2.3,
+              hw = 0.95;
+            const fp: [number, number][] = [
+              [sx - fx * hl - rx * hw, sz - fz * hl - rz * hw],
+              [sx + fx * hl - rx * hw, sz + fz * hl - rz * hw],
+              [sx + fx * hl + rx * hw, sz + fz * hl + rz * hw],
+              [sx - fx * hl + rx * hw, sz - fz * hl + rz * hw],
+            ];
+            parked.push({
+              x: sx,
+              z: sz,
+              heading,
+              color: Math.floor(hash(seed * 7) * 6),
+            });
+            // register as a low collision footprint
+            const pseudo: BuildingRaw = {
+              id: -1,
+              name: null,
+              type: "parked",
+              height: 1.35,
+              footprint: fp,
+            };
+            let bMinX = Infinity,
+              bMaxX = -Infinity,
+              bMinZ = Infinity,
+              bMaxZ = -Infinity;
+            for (const [fx2, fz2] of fp) {
+              bMinX = Math.min(bMinX, fx2);
+              bMaxX = Math.max(bMaxX, fx2);
+              bMinZ = Math.min(bMinZ, fz2);
+              bMaxZ = Math.max(bMaxZ, fz2);
+            }
+            for (
+              let cx = Math.floor(bMinX / gridCell);
+              cx <= Math.floor(bMaxX / gridCell);
+              cx++
+            ) {
+              for (
+                let cz = Math.floor(bMinZ / gridCell);
+                cz <= Math.floor(bMaxZ / gridCell);
+                cz++
+              ) {
+                const key = `${cx},${cz}`;
+                const arr = collisionGrid.get(key) || [];
+                arr.push(pseudo);
+                collisionGrid.set(key, arr);
+              }
+            }
+            if (parked.length >= 160) break;
+          }
+          if (parked.length >= 160) break;
+        }
+        if (parked.length >= 160) break;
+        acc += segLen;
+      }
+      if (parked.length >= 160) break;
+    }
+  }
+
   return {
     roads,
     lanes,
     buildings: data.buildings,
     clusters,
     junctions,
+    parked,
     rail: data.rail.flatMap((rw) => {
       const pts = rw.points.map(([x, z]) => v(x, z));
       return clipToBounds(pts, bounds, 150).map((run) => ({
