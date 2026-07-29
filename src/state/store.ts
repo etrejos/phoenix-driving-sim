@@ -11,6 +11,8 @@ interface SimState {
   toggleMuted: () => void;
   carName: string;
   setCarName: (v: string) => void;
+  firstFriday: boolean;
+  toggleFirstFriday: () => void;
 }
 
 const CAM_ORDER: CameraMode[] = ["chase", "cockpit", "cinematic"];
@@ -28,4 +30,6 @@ export const useSim = create<SimState>((set) => ({
   toggleMuted: () => set((s) => ({ muted: !s.muted })),
   carName: "Coupe",
   setCarName: (v) => set({ carName: v }),
+  firstFriday: false,
+  toggleFirstFriday: () => set((s) => ({ firstFriday: !s.firstFriday })),
 }));

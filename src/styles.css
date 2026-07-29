@@ -81,6 +81,17 @@ canvas { display: block; }
   text-shadow: 0 1px 4px rgba(0,0,0,0.8);
 }
 
+.hud-friday {
+  position: absolute;
+  top: 80px;
+  right: 24px;
+  font-size: 12px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #e88aa0;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+}
+
 .hud-citation {
   position: absolute;
   top: 18%;

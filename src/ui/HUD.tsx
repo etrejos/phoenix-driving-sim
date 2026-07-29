@@ -13,6 +13,7 @@ export function HUD() {
   const cam = useSim((s) => s.cameraMode);
   const muted = useSim((s) => s.muted);
   const carName = useSim((s) => s.carName);
+  const friday = useSim((s) => s.firstFriday);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [clock, setClock] = useState(() => formatClock(dayNight.t));
   const [timeSpeed, setTimeSpeed] = useState(dayNight.speedIdx);
@@ -109,6 +110,7 @@ export function HUD() {
       {storm && <div className="hud-storm">⚠ haboob</div>}
       {stars > 0 && <div className="hud-wanted">{"★".repeat(stars)}</div>}
       {replaying && <div className="hud-replay">▶ replay</div>}
+      {friday && <div className="hud-friday">first friday · roosevelt row</div>}
       {citation && <div className="hud-citation">citation issued — $250</div>}
       <div className="hud-clock">
         {clock}
@@ -128,7 +130,8 @@ export function HUD() {
         </div>
         <div>
           <b>C</b> camera &nbsp; <b>V</b> car &nbsp; <b>M</b> sound{" "}
-          {muted ? "off" : "on"} &nbsp; <b>T</b> time &nbsp; <b>R</b> replay
+          {muted ? "off" : "on"} &nbsp; <b>T</b> time &nbsp; <b>R</b> replay{" "}
+          <b>F</b> first friday
         </div>
       </div>
     </div>

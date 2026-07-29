@@ -4,8 +4,11 @@ import * as THREE from "three";
 import { CITY, sidewalksFor, type Road, type Vec2 } from "../world/cityModel";
 import { SIGNALS } from "./signals";
 import { playerState } from "../vehicle/PlayerCar";
+import { useSim } from "../state/store";
 
 const PED_COUNT = 36;
+/** Extra art-walk crowd when First Friday (F) is on. */
+const CROWD_COUNT = 90;
 const SHIRTS = [
   "#e8e0d0",
   "#4a6fa5",
@@ -57,6 +60,10 @@ interface Ped {
   jay: boolean;
   jayT: number; // cooldown until next jaywalk opportunity
   jayStartD: number; // crossing distance at jaywalk start
+  /** First Friday art-walk crowd member */
+  crowd: boolean;
+  mingleT: number; // until the next stop-to-look break
+  mingleLeft: number; // remaining stand-still time
   bob: number;
   group: THREE.Group;
 }
@@ -64,6 +71,18 @@ interface Ped {
 const rnd = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 const walkableRoads = () =>
   CITY.roads.filter((r) => r.kind !== "service" && r.points.length > 1);
+
+// Roosevelt Row roads: anything reaching north of Fillmore; the corridor
+// subset hugs Roosevelt St itself (z ~ -809) where the art walk happens.
+const DISTRICT_ROADS = CITY.roads.filter(
+  (r) =>
+    r.kind !== "service" &&
+    r.points.length > 1 &&
+    r.points.some((p) => p.z < -660),
+);
+const CORRIDOR_ROADS = DISTRICT_ROADS.filter((r) =>
+  r.points.some((p) => Math.abs(p.z + 809) < 170),
+);
 
 function bearingAxis(a: Vec2, b: Vec2): "NS" | "EW" {
   const deg =
@@ -95,6 +114,46 @@ function spawnPed(group: THREE.Group): Ped {
     jay: false,
     jayT: 6 + Math.random() * 30,
     jayStartD: 0,
+    crowd: false,
+    mingleT: 0,
+    mingleLeft: 0,
+    bob: Math.random() * 10,
+    group,
+  };
+}
+
+/** Art-walk stroller: Roosevelt Row sidewalks, slow, lingers to look. */
+function spawnCrowdPed(group: THREE.Group): Ped {
+  const pool =
+    Math.random() < 0.7 && CORRIDOR_ROADS.length
+      ? CORRIDOR_ROADS
+      : DISTRICT_ROADS;
+  const road = rnd(pool.length ? pool : walkableRoads());
+  const side: "left" | "right" = Math.random() < 0.5 ? "left" : "right";
+  const sw = sidewalks(road)[side];
+  const idx = Math.floor(Math.random() * Math.max(1, sw.length - 2));
+  const p = sw[idx] ?? road.points[0];
+  return {
+    pos: new THREE.Vector3(p.x, 0, p.z),
+    heading: Math.random() * Math.PI * 2,
+    speed: 0.6 + Math.random() * 0.45,
+    road,
+    side,
+    idx,
+    forward: Math.random() < 0.5 ? 1 : -1,
+    mode: "walk",
+    waitT: 0,
+    waited: 0,
+    target: null,
+    next: null,
+    crossCluster: null,
+    crossAxis: null,
+    jay: false,
+    jayT: Infinity,
+    jayStartD: 0,
+    crowd: true,
+    mingleT: 2 + Math.random() * 8,
+    mingleLeft: 0,
     bob: Math.random() * 10,
     group,
   };
@@ -231,59 +290,56 @@ function buildPed(shirt: string): THREE.Group {
   return g;
 }
 
-export function Pedestrians() {
-  const entities = useMemo(() => {
-    const arr: Ped[] = [];
-    for (let i = 0; i < PED_COUNT; i++) {
-      const group = buildPed(SHIRTS[i % SHIRTS.length]);
-      const ped = spawnPed(group);
-      group.position.copy(ped.pos);
-      arr.push(ped);
-    }
-    return arr;
-  }, []);
-  const ref = useRef(entities);
+function updatePed(p: Ped, dt: number) {
+  p.bob += dt * (p.mode === "walk" || p.mode === "cross" ? 8 : 2);
+  let moving = false;
 
-  useFrame((_, rawDt) => {
-    const dt = Math.min(rawDt, 0.06);
-    for (const p of ref.current) {
-      p.bob += dt * (p.mode === "walk" || p.mode === "cross" ? 8 : 2);
-      let moving = false;
-
-      if (p.mode === "walk") {
-        // occasionally decide to jaywalk mid-block
-        p.jayT -= dt;
-        if (p.jayT <= 0) {
-          p.jayT = 22 + Math.random() * 45;
-          let nearJunction = false;
-          for (const j of CITY.junctions) {
-            if (Math.hypot(j.x - p.pos.x, j.z - p.pos.z) < 42) {
-              nearJunction = true;
-              break;
-            }
-          }
-          if (!nearJunction && Math.random() < 0.7) {
-            const other = p.side === "left" ? "right" : "left";
-            const osw = sidewalks(p.road)[other];
-            const ti = Math.min(p.idx, osw.length - 1);
-            const t = osw[ti];
-            if (t) {
-              p.target = t;
-              p.next = {
-                road: p.road,
-                side: other,
-                idx: ti,
-                forward: p.forward,
-              };
-              p.jay = true;
-              p.jayStartD = Math.hypot(t.x - p.pos.x, t.z - p.pos.z);
-              p.crossCluster = null;
-              p.crossAxis = null;
-              p.mode = "cross";
-              continue;
-            }
+  if (p.mode === "walk") {
+    // occasionally decide to jaywalk mid-block (art-walk crowd stays put)
+    if (!p.crowd) {
+      p.jayT -= dt;
+      if (p.jayT <= 0) {
+        p.jayT = 22 + Math.random() * 45;
+        let nearJunction = false;
+        for (const j of CITY.junctions) {
+          if (Math.hypot(j.x - p.pos.x, j.z - p.pos.z) < 42) {
+            nearJunction = true;
+            break;
           }
         }
+        if (!nearJunction && Math.random() < 0.7) {
+          const other = p.side === "left" ? "right" : "left";
+          const osw = sidewalks(p.road)[other];
+          const ti = Math.min(p.idx, osw.length - 1);
+          const t = osw[ti];
+          if (t) {
+            p.target = t;
+            p.next = {
+              road: p.road,
+              side: other,
+              idx: ti,
+              forward: p.forward,
+            };
+            p.jay = true;
+            p.jayStartD = Math.hypot(t.x - p.pos.x, t.z - p.pos.z);
+            p.crossCluster = null;
+            p.crossAxis = null;
+            p.mode = "cross";
+            return;
+          }
+        }
+      }
+    }
+    // crowd members pause to look at the art every so often
+    if (p.crowd) {
+      p.mingleT -= dt;
+      if (p.mingleT <= 0) {
+        p.mingleT = 8 + Math.random() * 18;
+        p.mingleLeft = 3 + Math.random() * 11;
+      }
+      if (p.mingleLeft > 0) {
+        p.mingleLeft -= dt;
+      } else {
         const sw = sidewalks(p.road)[p.side];
         const targetIdx = p.idx + p.forward;
         if (targetIdx < 0 || targetIdx >= sw.length) {
@@ -301,79 +357,140 @@ export function Pedestrians() {
             moving = true;
           }
         }
-      } else if (p.mode === "wait") {
-        p.waited += dt;
-        let go = p.waited > 24; // deadlock guard
-        if (p.crossCluster !== null && p.crossAxis) {
-          if (SIGNALS.walk(p.crossCluster, p.crossAxis) && p.waited > 0.6)
-            go = true;
-        } else if (p.waited > p.waitT) go = true;
-        if (go) p.mode = "cross";
-      } else if (p.mode === "cross" && p.target) {
-        const dx = p.target.x - p.pos.x,
-          dz = p.target.z - p.pos.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 0.8) {
-          if (p.next) {
-            p.road = p.next.road;
-            p.side = p.next.side;
-            p.idx = p.next.idx;
-            p.forward = p.next.forward;
-          }
-          p.mode = "walk";
-          p.target = null;
-          p.next = null;
-          p.jay = false;
-        } else {
-          let hurry =
-            p.crossCluster !== null &&
-            p.crossAxis &&
-            !SIGNALS.walk(p.crossCluster, p.crossAxis)
-              ? 1.7
-              : 1;
-          // jaywalker near-miss reaction to the player car
-          if (p.jay) {
-            const px = playerState.pos.x - p.pos.x,
-              pz = playerState.pos.z - p.pos.z;
-            const pd = Math.hypot(px, pz) || 1;
-            const pFwdX = Math.sin(playerState.heading),
-              pFwdZ = Math.cos(playerState.heading);
-            const closing =
-              pd < 12 &&
-              Math.abs(playerState.speed) > 4 &&
-              (px * pFwdX + pz * pFwdZ) / pd > 0.4;
-            if (closing) {
-              if (d > p.jayStartD * 0.5) {
-                // not yet halfway: hesitate and let the car pass
-                p.group.position.set(p.pos.x, 0, p.pos.z);
-                p.group.rotation.y = Math.atan2(px, pz); // face the car
-                continue;
-              }
-              hurry = 2.4; // past halfway: dash across
-            }
-          }
+      }
+    } else {
+      const sw = sidewalks(p.road)[p.side];
+      const targetIdx = p.idx + p.forward;
+      if (targetIdx < 0 || targetIdx >= sw.length) {
+        planNext(p);
+      } else {
+        const t = sw[targetIdx];
+        if (t) {
+          const dx = t.x - p.pos.x,
+            dz = t.z - p.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
           p.heading = Math.atan2(dx, dz);
-          p.pos.x += (dx / d) * Math.min(p.speed * hurry * dt, d);
-          p.pos.z += (dz / d) * Math.min(p.speed * hurry * dt, d);
+          p.pos.x += (dx / d) * Math.min(p.speed * dt, d);
+          p.pos.z += (dz / d) * Math.min(p.speed * dt, d);
+          if (d < 0.6) p.idx = targetIdx;
           moving = true;
         }
-      } else {
-        Object.assign(p, respawnKeep(p));
       }
-
-      p.group.position.set(
-        p.pos.x,
-        moving ? Math.abs(Math.sin(p.bob)) * 0.045 : 0,
-        p.pos.z,
-      );
-      p.group.rotation.y = p.heading;
     }
+  } else if (p.mode === "wait") {
+    p.waited += dt;
+    let go = p.waited > 24; // deadlock guard
+    if (p.crossCluster !== null && p.crossAxis) {
+      if (SIGNALS.walk(p.crossCluster, p.crossAxis) && p.waited > 0.6)
+        go = true;
+    } else if (p.waited > p.waitT) go = true;
+    if (go) p.mode = "cross";
+  } else if (p.mode === "cross" && p.target) {
+    const dx = p.target.x - p.pos.x,
+      dz = p.target.z - p.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.8) {
+      if (p.next) {
+        p.road = p.next.road;
+        p.side = p.next.side;
+        p.idx = p.next.idx;
+        p.forward = p.next.forward;
+      }
+      p.mode = "walk";
+      p.target = null;
+      p.next = null;
+      p.jay = false;
+    } else {
+      let hurry =
+        p.crossCluster !== null &&
+        p.crossAxis &&
+        !SIGNALS.walk(p.crossCluster, p.crossAxis)
+          ? 1.7
+          : 1;
+      // jaywalker near-miss reaction to the player car
+      if (p.jay) {
+        const px = playerState.pos.x - p.pos.x,
+          pz = playerState.pos.z - p.pos.z;
+        const pd = Math.hypot(px, pz) || 1;
+        const pFwdX = Math.sin(playerState.heading),
+          pFwdZ = Math.cos(playerState.heading);
+        const closing =
+          pd < 12 &&
+          Math.abs(playerState.speed) > 4 &&
+          (px * pFwdX + pz * pFwdZ) / pd > 0.4;
+        if (closing) {
+          if (d > p.jayStartD * 0.5) {
+            // not yet halfway: hesitate and let the car pass
+            p.group.position.set(p.pos.x, 0, p.pos.z);
+            p.group.rotation.y = Math.atan2(px, pz); // face the car
+            return;
+          }
+          hurry = 2.4; // past halfway: dash across
+        }
+      }
+      p.heading = Math.atan2(dx, dz);
+      p.pos.x += (dx / d) * Math.min(p.speed * hurry * dt, d);
+      p.pos.z += (dz / d) * Math.min(p.speed * hurry * dt, d);
+      moving = true;
+    }
+  } else {
+    Object.assign(
+      p,
+      p.crowd ? { ...spawnCrowdPed(p.group), group: p.group } : respawnKeep(p),
+    );
+  }
+
+  p.group.position.set(
+    p.pos.x,
+    moving ? Math.abs(Math.sin(p.bob)) * 0.045 : 0,
+    p.pos.z,
+  );
+  p.group.rotation.y = p.heading;
+}
+
+export function Pedestrians() {
+  const entities = useMemo(() => {
+    const arr: Ped[] = [];
+    for (let i = 0; i < PED_COUNT; i++) {
+      const group = buildPed(SHIRTS[i % SHIRTS.length]);
+      const ped = spawnPed(group);
+      group.position.copy(ped.pos);
+      arr.push(ped);
+    }
+    return arr;
+  }, []);
+  const crowd = useMemo(() => {
+    const arr: Ped[] = [];
+    for (let i = 0; i < CROWD_COUNT; i++) {
+      const group = buildPed(SHIRTS[(i + 3) % SHIRTS.length]);
+      group.visible = false;
+      arr.push(spawnCrowdPed(group));
+    }
+    return arr;
+  }, []);
+  const fridayOn = useRef(false);
+
+  useFrame((_, rawDt) => {
+    const dt = Math.min(rawDt, 0.06);
+    const on = useSim.getState().firstFriday;
+    if (on !== fridayOn.current) {
+      fridayOn.current = on;
+      for (const c of crowd) {
+        c.group.visible = on;
+        if (on) Object.assign(c, spawnCrowdPed(c.group));
+      }
+    }
+    for (const p of entities) updatePed(p, dt);
+    if (fridayOn.current) for (const p of crowd) updatePed(p, dt);
   });
 
   return (
     <group>
       {entities.map((e, i) => (
         <primitive key={i} object={e.group} />
+      ))}
+      {crowd.map((e, i) => (
+        <primitive key={`c${i}`} object={e.group} />
       ))}
     </group>
   );

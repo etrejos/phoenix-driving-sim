@@ -288,6 +288,7 @@ export function PlayerCar() {
       engine.ensure();
       if (e.code === "KeyM") useSim.getState().toggleMuted();
       if (e.code === "KeyT") dayNight.cycleSpeed();
+      if (e.code === "KeyF") useSim.getState().toggleFirstFriday();
       if (e.code === "KeyV") {
         setCarIdx((i) => {
           const next = (i + 1) % CAR_DEFS.length;
