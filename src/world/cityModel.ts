@@ -1,4 +1,5 @@
-import rawData from "../assets/city/downtown-core.json";
+import rawDowntown from "../assets/city/downtown-core.json";
+import rawRoosevelt from "../assets/city/roosevelt-row.json";
 
 export interface Vec2 {
   x: number;
@@ -192,14 +193,112 @@ function axisOf(bearing: number): "NS" | "EW" {
   return b < 45 || b > 135 ? "NS" : "EW";
 }
 
-function buildModel(): CityModel {
-  const data = rawData as unknown as {
-    roads: RoadRaw[];
-    buildings: BuildingRaw[];
-    signals: SignalRaw[];
-    crossings: SignalRaw[];
-    rail: RailRaw[];
+interface RawCity {
+  roads: RoadRaw[];
+  buildings: BuildingRaw[];
+  signals: SignalRaw[];
+  crossings: SignalRaw[];
+  rail: RailRaw[];
+}
+
+/** Splice two truncated chains of the same OSM element (same id, cut at a
+ *  bbox edge) into one: tail/head anchor match, else the longer chain. */
+function stitch<T>(
+  aIds: T[],
+  aPts: [number, number][],
+  bIds: T[],
+  bPts: [number, number][],
+): { ids: T[]; pts: [number, number][] } {
+  const splice = (
+    xIds: T[],
+    xPts: [number, number][],
+    yIds: T[],
+    yPts: [number, number][],
+  ) => {
+    const tail = xIds[xIds.length - 1];
+    let i = yIds.indexOf(tail);
+    if (i >= 0 && i < yIds.length - 1)
+      return {
+        ids: xIds.concat(yIds.slice(i + 1)),
+        pts: xPts.concat(yPts.slice(i + 1)),
+      };
+    const head = xIds[0];
+    i = yIds.indexOf(head);
+    if (i > 0)
+      return {
+        ids: yIds.slice(0, i).concat(xIds),
+        pts: yPts.slice(0, i).concat(xPts),
+      };
+    return null;
   };
+  return (
+    splice(aIds, aPts, bIds, bPts) ??
+    splice(bIds, bPts, aIds, aPts) ??
+    (aIds.length >= bIds.length
+      ? { ids: aIds, pts: aPts }
+      : { ids: bIds, pts: bPts })
+  );
+}
+
+/** Merge district fetches (overlapping bboxes, shared ORIGIN) into one raw
+ *  dataset: same-id ways/rail stitched, buildings keep the fuller footprint,
+ *  signals/crossings deduped. */
+function mergeRaw(districts: RawCity[]): RawCity {
+  const roads = new Map<number, RoadRaw>();
+  const buildings = new Map<number, BuildingRaw>();
+  const signals = new Map<number, SignalRaw>();
+  const crossings = new Map<number, SignalRaw>();
+  const rail = new Map<number, RailRaw>();
+  for (const d of districts) {
+    for (const r of d.roads) {
+      const prev = roads.get(r.id);
+      if (!prev) {
+        roads.set(r.id, r);
+        continue;
+      }
+      const s = stitch(prev.nodeIds, prev.points, r.nodeIds, r.points);
+      roads.set(r.id, { ...prev, nodeIds: s.ids as number[], points: s.pts });
+    }
+    for (const b of d.buildings) {
+      const prev = buildings.get(b.id);
+      if (!prev || b.footprint.length > prev.footprint.length)
+        buildings.set(b.id, b);
+    }
+    for (const s of d.signals) if (!signals.has(s.id)) signals.set(s.id, s);
+    for (const c of d.crossings)
+      if (!crossings.has(c.id)) crossings.set(c.id, c);
+    for (const rl of d.rail) {
+      const prev = rail.get(rl.id);
+      if (!prev) {
+        rail.set(rl.id, rl);
+        continue;
+      }
+      const key = (p: [number, number]) => `${p[0]},${p[1]}`;
+      const s = stitch(
+        prev.points.map(key),
+        prev.points,
+        rl.points.map(key),
+        rl.points,
+      );
+      rail.set(rl.id, { id: rl.id, points: s.pts });
+    }
+  }
+  return {
+    roads: [...roads.values()],
+    buildings: [...buildings.values()],
+    signals: [...signals.values()],
+    crossings: [...crossings.values()],
+    rail: [...rail.values()],
+  };
+}
+
+const RAW: RawCity = mergeRaw([
+  rawDowntown as unknown as RawCity,
+  rawRoosevelt as unknown as RawCity,
+]);
+
+function buildModel(): CityModel {
+  const data = RAW;
 
   const signalByNode = new Map<number, SignalRaw>(
     data.signals.map((s) => [s.id, s]),

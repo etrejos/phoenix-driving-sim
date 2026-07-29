@@ -18,6 +18,7 @@ Lightweight inventory of what's in the sim. Two views: what a player sees, and w
 - **Monsoon haboob events** — random dust storms: dust wall, orange fog, dimmed sun, wind audio, HUD warning
 - **Desert scenery** — palm trees, mountains (South Mountain, Piestewa, Camelback), golden-hour look
 - **Landmarks** — Chase Field (tan walls + white retractable-roof arc) and Mortgage Matchup Center (silver walls, white dome, Suns-purple rim band)
+- **Roosevelt Row arts district** — the city continues north past Fillmore to McDowell Rd: same streets/signals/traffic, plus procedural Southwest-style murals on corridor walls and the Roosevelt cycle track
 
 ### Traffic & signals
 - **Ambient traffic** with lane changes, turn signals, car-following, rush-hour density waves

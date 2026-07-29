@@ -5,10 +5,23 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const OUT = join(__dirname, '../src/assets/city/downtown-core.json');
 
-// Downtown Phoenix: Fillmore St (N) -> Jackson St (S), 1st Ave (W) -> 3rd St (E)
-const BBOX = { south: 33.4448, west: -112.0789, north: 33.4577, east: -112.0635 };
+// Districts share one ORIGIN so coordinates are consistent across files,
+// and adjacent bboxes overlap slightly so way chains stitch at the seam.
+const DISTRICTS = {
+  // Downtown Phoenix: Fillmore St (N) -> Jackson St (S), 1st Ave (W) -> 3rd St (E)
+  'downtown-core': { south: 33.4448, west: -112.0789, north: 33.4577, east: -112.0635 },
+  // Roosevelt Row arts district: Fillmore (S, overlap) -> McDowell Rd (N)
+  'roosevelt-row': { south: 33.4565, west: -112.0789, north: 33.4642, east: -112.0635 },
+};
+const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
+const BBOX = DISTRICTS[DISTRICT];
+if (!BBOX) {
+  console.error(`Unknown district "${DISTRICT}". Known: ${Object.keys(DISTRICTS).join(', ')}`);
+  globalThis.process.exit(1);
+}
+const OUT = join(__dirname, `../src/assets/city/${DISTRICT}.json`);
+
 // Origin: Central Ave & Van Buren St
 const ORIGIN = { lat: 33.4514, lon: -112.074 };
 
@@ -201,6 +214,7 @@ function process(data) {
 
 const data = await fetchOSM();
 const model = process(data);
+model.meta.district = DISTRICT;
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, JSON.stringify(model));
 console.log('Wrote', OUT);
