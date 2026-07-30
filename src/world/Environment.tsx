@@ -127,7 +127,7 @@ export function SceneEnvironment() {
             CITY.bounds.maxZ - CITY.bounds.minZ + 200,
           ]}
         />
-        <meshStandardMaterial color="#9d948a" roughness={0.95} />
+        <meshStandardMaterial color="#ab9070" roughness={0.95} />
       </mesh>
     </>
   );

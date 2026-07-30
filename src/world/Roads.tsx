@@ -5,6 +5,7 @@ import { ribbonGeometry, mergeGeometries, discGeometry } from "./geometry";
 
 const ASPHALT = "#50505a";
 const ASPHALT_LIGHT = "#585862";
+const DIRT = "#8a6f4d";
 const MARKING_YELLOW = "#c9a227";
 const MARKING_WHITE = "#d8d8d2";
 const BIKE_GREEN = "#1f7a4d";
@@ -57,17 +58,23 @@ function dashesAlong(
 export function Roads() {
   const {
     roadGeo,
+    pathGeo,
     junctionGeo,
     railGeo,
     bikeGeo,
     dashTransforms,
     crosswalkTransforms,
   } = useMemo(() => {
-    // Road ribbons
-    const roadGeos = CITY.roads.map((r) =>
-      ribbonGeometry(r.points, r.width, 0.02),
-    );
+    // Road ribbons (preserve trails get their own dirt mesh)
+    const roadGeos: THREE.BufferGeometry[] = [];
+    const pathGeos: THREE.BufferGeometry[] = [];
+    for (const r of CITY.roads) {
+      if (r.kind === "path")
+        pathGeos.push(ribbonGeometry(r.points, r.width, 0.018));
+      else roadGeos.push(ribbonGeometry(r.points, r.width, 0.02));
+    }
     const roadGeo = mergeGeometries(roadGeos);
+    const pathGeo = pathGeos.length ? mergeGeometries(pathGeos) : null;
 
     // Junction discs (slightly lighter asphalt patches)
     const jGeos = CITY.junctions.map((j) =>
@@ -114,7 +121,7 @@ export function Roads() {
       );
     const dashTransforms: { x: number; z: number; angle: number }[] = [];
     for (const r of CITY.roads) {
-      if (r.oneway !== 0 || r.kind === "service") continue;
+      if (r.oneway !== 0 || r.kind === "service" || r.kind === "path") continue;
       dashTransforms.push(...dashesAlong(r.points, 2.4, 4.5, nearJunction));
     }
 
@@ -149,6 +156,7 @@ export function Roads() {
 
     return {
       roadGeo,
+      pathGeo,
       junctionGeo,
       railGeo,
       bikeGeo,
@@ -223,6 +231,11 @@ export function Roads() {
       {bikeGeo && (
         <mesh geometry={bikeGeo} receiveShadow>
           <meshStandardMaterial color={BIKE_GREEN} roughness={0.9} />
+        </mesh>
+      )}
+      {pathGeo && (
+        <mesh geometry={pathGeo} receiveShadow>
+          <meshStandardMaterial color={DIRT} roughness={1} />
         </mesh>
       )}
       <primitive object={dashMesh} />

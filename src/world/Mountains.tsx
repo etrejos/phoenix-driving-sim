@@ -52,6 +52,58 @@ function ridgeGeometry(
 interface Ridge {
   geo: THREE.BufferGeometry;
   color: string;
+  crisp?: boolean;
+}
+
+/** A rocky cone with radial noise: base ring at y=-5 rising to a peak.
+ *  Squash/rotate to elongate along a ridge line. */
+function peakGeometry(
+  cx: number,
+  cz: number,
+  r: number,
+  h: number,
+  squashX: number,
+  squashZ: number,
+  rot: number,
+  seed: number,
+): THREE.BufferGeometry {
+  const RINGS = 9,
+    SEGS = 44;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let ri = 0; ri <= RINGS; ri++) {
+    const t = ri / RINGS; // 0 apex .. 1 base
+    const rad = r * Math.pow(t, 0.8);
+    const y = h * (1 - Math.pow(t, 1.15)) - (ri === RINGS ? 5 : 0);
+    for (let si = 0; si <= SEGS; si++) {
+      const a = (si / SEGS) * Math.PI * 2;
+      const n =
+        Math.sin(a * 7 + seed) * 0.1 + Math.sin(a * 17 + seed * 2.3) * 0.055;
+      const rr = rad * (1 + n * (0.35 + t));
+      let lx = Math.cos(a) * rr * squashX,
+        lz = Math.sin(a) * rr * squashZ;
+      const x = cx + lx * Math.cos(rot) - lz * Math.sin(rot);
+      const z = cz + lx * Math.sin(rot) + lz * Math.cos(rot);
+      const yy =
+        y + (ri > 0 && ri < RINGS ? Math.sin(a * 23 + seed * 5) * 6 * t : 0);
+      positions.push(x, yy, z);
+    }
+  }
+  const cols = SEGS + 1;
+  for (let ri = 0; ri < RINGS; ri++) {
+    for (let si = 0; si < SEGS; si++) {
+      const a = ri * cols + si,
+        b = a + 1,
+        c = a + cols,
+        d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** Camelback Mountain: a close, straight ridge at the NE edge of Arcadia
@@ -122,6 +174,20 @@ export function Mountains() {
         // Camelback Mountain backdrop — close ridge over Arcadia
         geo: camelbackGeometry(),
         color: "#8a6a5c",
+        crisp: true,
+      },
+      {
+        // Piestewa Peak — sharp cone at the true summit coords (33.5476,
+        // -112.0228); base radius matches the trail clip in cityModel.
+        geo: peakGeometry(4757, -10709, 430, 300, 1.35, 0.95, -0.5, 3.7),
+        color: "#7d5f4e",
+        crisp: true,
+      },
+      {
+        // Dreamy Draw hill — lower, rounder, NE of Piestewa
+        geo: peakGeometry(5667, -11867, 520, 150, 1.5, 0.9, -0.9, 8.2),
+        color: "#86685a",
+        crisp: true,
       },
     ];
   }, []);
@@ -130,11 +196,18 @@ export function Mountains() {
     <group>
       {ridges.map((r, i) => (
         <mesh key={i} geometry={r.geo}>
-          <meshBasicMaterial
-            color={r.color}
-            side={THREE.DoubleSide}
-            fog={i !== ridges.length - 1} // Camelback backdrop stays crisp
-          />
+          {r.crisp ? (
+            <meshStandardMaterial
+              color={r.color}
+              side={THREE.DoubleSide}
+              roughness={1}
+              metalness={0}
+              flatShading
+              fog={false}
+            />
+          ) : (
+            <meshBasicMaterial color={r.color} side={THREE.DoubleSide} />
+          )}
         </mesh>
       ))}
     </group>

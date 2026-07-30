@@ -27,7 +27,7 @@ export function Palms() {
   const { trunkMesh, crownMesh } = useMemo(() => {
     const spots: { x: number; z: number; s: number; rot: number }[] = [];
     for (const road of CITY.roads) {
-      if (road.kind === "service") continue;
+      if (road.kind === "service" || road.kind === "path") continue;
       const { left, right } = sidewalksFor(road);
       for (const side of [left, right]) {
         let acc = hash01(road.id) * 14;
@@ -137,7 +137,7 @@ export function Streetlights() {
   const { mesh, glowMesh, poolMesh, headMat, poolMat } = useMemo(() => {
     const spots: { x: number; z: number; rot: number }[] = [];
     for (const road of CITY.roads) {
-      if (road.kind === "service") continue;
+      if (road.kind === "service" || road.kind === "path") continue;
       const pts = road.points;
       let acc = hash01(road.id * 3) * 20;
       let side = 1;

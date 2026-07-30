@@ -29,6 +29,9 @@ const DISTRICTS = {
   'scottsdale': { south: 33.4820, west: -111.9850, north: 33.5180, east: -111.9050 },
   // Tempe / ASU: Priest Dr (W) -> Rural Rd (E), Broadway (S) -> Salt River / Town Lake (N)
   'tempe': { south: 33.4040, west: -111.9660, north: 33.4368, east: -111.9160 },
+  // Phoenix Mountains Preserve: Lincoln / SRP canal (S, overlap uptown) ->
+  // Sweetwater Ave (N), 32nd St (W) -> Tatum (E); Piestewa + Dreamy Draw trails
+  'preserve': { south: 33.5260, west: -112.0500, north: 33.5750, east: -111.9950 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
@@ -141,6 +144,8 @@ async function fetchOSM() {
 }
 
 const SKIP_HIGHWAY = new Set(['footway', 'path', 'steps', 'pedestrian', 'construction', 'proposed', 'cycleway', 'bridleway', 'corridor', 'elevator']);
+// The preserve fetch keeps hiking trails: they become the scenic drives.
+if (DISTRICT === 'preserve') SKIP_HIGHWAY.delete('path');
 
 function process(data) {
   const nodes = new Map();

@@ -8,6 +8,7 @@ import rawUptown from "../assets/city/uptown.json";
 import rawArcadia from "../assets/city/arcadia.json";
 import rawScottsdale from "../assets/city/scottsdale.json";
 import rawTempe from "../assets/city/tempe.json";
+import rawPreserve from "../assets/city/preserve.json";
 
 export interface Vec2 {
   x: number;
@@ -161,9 +162,45 @@ function roadWidth(kind: string, lanes: number | null, oneway: number): number {
       return 8;
     case "service":
       return 5;
+    case "path":
+      return 2.8; // preserve trails become narrow dirt drives
     default:
       return 8;
   }
+}
+
+/** Piestewa Peak summit (33.5476, -112.0228) in local meters. The 3D peak
+ *  cone covers this footprint — trail runs entering it are clipped so the
+ *  scenic drives end at the cone base, not inside the rock. */
+const PIESTEWA = { x: 4757, z: -10709, r: 600 };
+
+function clipSummit(
+  points: [number, number][],
+  nodeIds: number[],
+): { points: [number, number][]; nodeIds: number[] } {
+  const outside = (i: number) =>
+    Math.hypot(points[i][0] - PIESTEWA.x, points[i][1] - PIESTEWA.z) >
+    PIESTEWA.r;
+  let best: { points: [number, number][]; nodeIds: number[] } = {
+    points: [],
+    nodeIds: [],
+  };
+  let curP: [number, number][] = [],
+    curN: number[] = [];
+  const flush = () => {
+    if (curP.length > best.points.length)
+      best = { points: curP, nodeIds: curN };
+    curP = [];
+    curN = [];
+  };
+  for (let i = 0; i < points.length; i++) {
+    if (outside(i)) {
+      curP.push(points[i]);
+      curN.push(nodeIds[i]);
+    } else flush();
+  }
+  flush();
+  return best;
 }
 
 function lanesPerDirection(
@@ -389,6 +426,7 @@ const RAW: RawCity = mergeRaw([
   rawArcadia as unknown as RawCity,
   rawScottsdale as unknown as RawCity,
   rawTempe as unknown as RawCity,
+  rawPreserve as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {
@@ -509,9 +547,23 @@ function buildModel(): CityModel {
     "residential",
     "unclassified",
     "living_street",
+    "path", // preserve trails as drivable scenic routes (only the
+    // preserve fetch includes kind=path ways)
   ]);
 
   for (const r of data.roads) {
+    let pts = r.points;
+    let nids = r.nodeIds;
+    if (r.kind === "path") {
+      const clipped = clipSummit(pts, nids);
+      if (clipped.points.length < 2) {
+        // keep roads[] index-aligned with data.roads for the lane pass
+        roads.push(null as unknown as Road);
+        continue;
+      }
+      pts = clipped.points;
+      nids = clipped.nodeIds;
+    }
     const road: Road = {
       id: r.id,
       name: r.name,
@@ -522,11 +574,11 @@ function buildModel(): CityModel {
       turnLanesForward: r.turnLanesForward ?? null,
       turnLanesBackward: r.turnLanesBackward ?? null,
       width: roadWidth(r.kind, r.lanes, r.oneway),
-      points: r.points.map(([x, z]) => v(x, z)),
-      nodeIds: r.nodeIds,
+      points: pts.map(([x, z]) => v(x, z)),
+      nodeIds: nids,
     };
     roads.push(road);
-    for (const nid of r.nodeIds) {
+    for (const nid of nids) {
       const arr = roadsAtNode.get(nid) || [];
       arr.push(road);
       roadsAtNode.set(nid, arr);
@@ -547,6 +599,7 @@ function buildModel(): CityModel {
       return specs.some((s) => s.split("|").some((l) => l.includes("left")));
     };
     for (const road of roads) {
+      if (!road) continue;
       const lefty =
         explicitLeft(road) ??
         (road.kind === "primary" || road.kind === "secondary");
@@ -612,6 +665,7 @@ function buildModel(): CityModel {
   for (let ri = 0; ri < data.roads.length; ri++) {
     const r = data.roads[ri];
     const road = roads[ri];
+    if (!road) continue; // trail fully inside the summit cone
     const drivable = drivableKinds.has(r.kind);
     const center = subdivide(road.points, 3);
     const perDir = lanesPerDirection(r.kind, r.lanes, r.oneway);
@@ -673,7 +727,7 @@ function buildModel(): CityModel {
   }
 
   // --- Bus-only curb lanes: Central Ave north of McDowell (Midtown) ---
-  const roadById = new Map(roads.map((r) => [r.id, r]));
+  const roadById = new Map(roads.filter(Boolean).map((r) => [r.id, r]));
   const centralCurb = new Map<string, Lane[]>();
   for (const l of lanes) {
     if (!l.drivable) continue;
@@ -794,6 +848,7 @@ function buildModel(): CityModel {
       return false;
     };
     for (const road of roads) {
+      if (!road) continue;
       if (!PARKED_KINDS.has(road.kind) || road.cycleway) continue;
       let minZ = Infinity;
       for (const p of road.points) minZ = Math.min(minZ, p.z);
@@ -897,7 +952,7 @@ function buildModel(): CityModel {
   }
 
   return {
-    roads,
+    roads: roads.filter(Boolean),
     lanes,
     buildings: data.buildings,
     clusters,

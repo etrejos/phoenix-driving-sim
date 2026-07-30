@@ -23,7 +23,7 @@ npm run dev        # http://localhost:5173
 
 ## The city
 
-The build now spans several merged districts: the **Downtown Core** (Fillmore → Jackson, 1st Ave → 3rd St), **Scottsdale** (Old Town, Scottsdale Stadium), **Arcadia/Camelback**, and **Tempe / ASU** — Mill Ave, Rio Salado, the full campus grid, Tempe Town Lake (with the Mill Ave and light-rail bridges), Tempe Butte ("A" Mountain), Grady Gammage Auditorium, Mullett Arena, and the Tempe Streetcar loop. Map data is real OpenStreetMap data fetched via the Overpass API — road geometry, lane counts, one-ways, traffic signals, building footprints and heights, cycle lanes, canals, rail and streetcar tracks.
+The build now spans several merged districts: the **Downtown Core** (Fillmore → Jackson, 1st Ave → 3rd St), **Scottsdale** (Old Town, Scottsdale Stadium), **Arcadia/Camelback**, and **Tempe / ASU** — Mill Ave, Rio Salado, the full campus grid, Tempe Town Lake (with the Mill Ave and light-rail bridges), Tempe Butte ("A" Mountain), Grady Gammage Auditorium, Mullett Arena, and the Tempe Streetcar loop — plus the **Phoenix Mountains Preserve**: the Piestewa Peak and Dreamy Draw trail network (Summit 302, Circumference, and friends) converted into drivable dirt scenic routes beneath a shaded 3D Piestewa cone at the true summit coordinates. Map data is real OpenStreetMap data fetched via the Overpass API — road geometry, lane counts, one-ways, traffic signals, building footprints and heights, cycle lanes, canals, rail and streetcar tracks.
 
 To re-fetch or change the area, edit `BBOX`/`ORIGIN` in `scripts/fetch-osm.mjs` and run:
 
