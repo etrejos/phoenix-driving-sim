@@ -78,12 +78,26 @@ function sanitizeFootprint(fp: [number, number][]): [number, number][] | null {
 }
 
 /** Landmarks pulled out of the merged buckets for custom detailing. */
-type LandmarkKind = "chase" | "arena" | "capitol";
+type LandmarkKind = "chase" | "arena" | "capitol" | "gammage" | "stadium";
 const LANDMARKS: Record<string, LandmarkKind> = {
   "Chase Field": "chase",
   "Mortgage Matchup Center": "arena",
   "Arizona State Capitol": "capitol",
+  "Mullett Arena": "arena",
+  "Grady Gammage Memorial Auditorium": "gammage",
 };
+
+/** Exact map first, then regex fallbacks for names that vary in OSM. */
+function landmarkKindFor(name: string): LandmarkKind | undefined {
+  const exact = LANDMARKS[name];
+  if (exact) return exact;
+  if (/Grady Gammage|Gammage Memorial/i.test(name)) return "gammage";
+  if (
+    /Sun Devil Stadium|Mountain America Stadium|Scottsdale Stadium/i.test(name)
+  )
+    return "stadium";
+  return undefined;
+}
 
 interface Landmark {
   kind: LandmarkKind;
@@ -226,7 +240,7 @@ function buildMurals(): THREE.Mesh[] {
   }
   const cands: Cand[] = [];
   for (const b of CITY.buildings) {
-    if (b.name && LANDMARKS[b.name]) continue;
+    if (b.name && landmarkKindFor(b.name)) continue;
     const fp = sanitizeFootprint(b.footprint);
     if (!fp || b.height < 5) continue;
     let cx = 0,
@@ -313,7 +327,7 @@ function buildDocks(): THREE.Mesh[] {
   let used = 0;
   for (const b of CITY.buildings) {
     if (used >= 28) break;
-    if (b.name && LANDMARKS[b.name]) continue;
+    if (b.name && landmarkKindFor(b.name)) continue;
     const isWarehouse = /warehouse|industrial/.test(b.type);
     const fp = sanitizeFootprint(b.footprint);
     if (!fp || b.height < 5 || b.height > 24) continue;
@@ -495,7 +509,7 @@ export function Buildings() {
     for (const b of CITY.buildings) {
       const fp = sanitizeFootprint(b.footprint);
       if (!fp) continue;
-      const kind = b.name ? LANDMARKS[b.name] : undefined;
+      const kind = b.name ? landmarkKindFor(b.name) : undefined;
       if (kind) {
         let minX = Infinity,
           maxX = -Infinity,
@@ -626,33 +640,115 @@ export function Buildings() {
           ? "#b08968"
           : lm.kind === "capitol"
             ? "#d8c9a8" // sandstone
-            : "#cfd3d6";
+            : lm.kind === "gammage"
+              ? "#c9a18a" // rose-tan concrete
+              : lm.kind === "stadium"
+                ? "#b9b3aa" // bowl concrete
+                : "#cfd3d6";
       const wallMat = new THREE.MeshStandardMaterial({
         color: wallColor,
         roughness: 0.85,
         metalness: lm.kind === "arena" ? 0.25 : 0.0,
         side: THREE.DoubleSide,
       });
-      const wall = new THREE.ExtrudeGeometry(shape, {
-        depth: h,
-        bevelEnabled: false,
-      });
-      wall.rotateX(-Math.PI / 2);
-      wall.computeVertexNormals();
-      const wallMesh = new THREE.Mesh(wall, wallMat);
-      wallMesh.castShadow = true;
-      wallMesh.receiveShadow = true;
-      landmarkMeshes.push(wallMesh);
+      if (lm.kind !== "gammage" && lm.kind !== "stadium") {
+        const wall = new THREE.ExtrudeGeometry(shape, {
+          depth: h,
+          bevelEnabled: false,
+        });
+        wall.rotateX(-Math.PI / 2);
+        wall.computeVertexNormals();
+        const wallMesh = new THREE.Mesh(wall, wallMat);
+        wallMesh.castShadow = true;
+        wallMesh.receiveShadow = true;
+        landmarkMeshes.push(wallMesh);
+      }
 
       const roofMat = new THREE.MeshStandardMaterial({
         color: "#e9e6df",
         roughness: 0.55,
         metalness: 0.05,
       });
-      const flatRoof = new THREE.ShapeGeometry(shape);
-      flatRoof.rotateX(-Math.PI / 2);
-      flatRoof.translate(0, h + 0.02, 0);
-      landmarkMeshes.push(new THREE.Mesh(flatRoof, roofMat));
+      if (lm.kind !== "gammage" && lm.kind !== "stadium") {
+        const flatRoof = new THREE.ShapeGeometry(shape);
+        flatRoof.rotateX(-Math.PI / 2);
+        flatRoof.translate(0, h + 0.02, 0);
+        landmarkMeshes.push(new THREE.Mesh(flatRoof, roofMat));
+      }
+
+      if (lm.kind === "gammage") {
+        // Grady Gammage: round drum + colonnade ring + overhanging cap disc
+        const r = Math.min(w, d) * 0.5;
+        const concMat = new THREE.MeshStandardMaterial({
+          color: "#d9c2ac",
+          roughness: 0.8,
+        });
+        const drum = new THREE.CylinderGeometry(
+          r * 0.55,
+          r * 0.6,
+          h * 0.55,
+          28,
+        );
+        const drumMesh = new THREE.Mesh(drum, wallMat);
+        drumMesh.position.set(cx, h * 0.275, cz);
+        drumMesh.castShadow = true;
+        landmarkMeshes.push(drumMesh);
+
+        const colGeo = new THREE.CylinderGeometry(0.32, 0.32, h, 6);
+        const cols: THREE.BufferGeometry[] = [];
+        for (let i = 0; i < 22; i++) {
+          const a = (i / 22) * Math.PI * 2;
+          const c = colGeo.clone();
+          c.translate(
+            cx + Math.cos(a) * r * 0.82,
+            h / 2,
+            cz + Math.sin(a) * r * 0.82,
+          );
+          cols.push(c);
+        }
+        const colsMesh = new THREE.Mesh(
+          mergeGeometriesNonIndexed(cols),
+          concMat,
+        );
+        colsMesh.castShadow = true;
+        landmarkMeshes.push(colsMesh);
+
+        const cap = new THREE.CylinderGeometry(r * 0.98, r * 0.98, 1.1, 28);
+        const capMesh = new THREE.Mesh(cap, concMat);
+        capMesh.position.set(cx, h + 0.55, cz);
+        capMesh.castShadow = true;
+        landmarkMeshes.push(capMesh);
+        continue;
+      }
+
+      if (lm.kind === "stadium") {
+        // Sun Devil Stadium: open bowl — rim band + sunken green field
+        const rx = w * 0.5,
+          rz = d * 0.5;
+        const rim = new THREE.CylinderGeometry(1, 1, 1.4, 36, 1, true);
+        const rimMesh = new THREE.Mesh(
+          rim,
+          new THREE.MeshStandardMaterial({
+            color: "#8c1d40", // ASU maroon
+            roughness: 0.6,
+            side: THREE.DoubleSide,
+          }),
+        );
+        rimMesh.scale.set(rx, 1, rz);
+        rimMesh.position.set(cx, h - 0.7, cz);
+        landmarkMeshes.push(rimMesh);
+
+        const field = new THREE.CircleGeometry(0.78, 30);
+        field.rotateX(-Math.PI / 2);
+        const fieldMesh = new THREE.Mesh(
+          field,
+          new THREE.MeshStandardMaterial({ color: "#3f7a3a", roughness: 1 }),
+        );
+        fieldMesh.scale.set(rx, 1, rz);
+        fieldMesh.position.set(cx, 0.4, cz);
+        landmarkMeshes.push(fieldMesh);
+        continue;
+      }
 
       if (lm.kind === "chase") {
         // white retractable-roof arch along the longer axis

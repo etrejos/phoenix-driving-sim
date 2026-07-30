@@ -23,7 +23,7 @@ npm run dev        # http://localhost:5173
 
 ## The city
 
-Current build covers the **Downtown Core**: Fillmore St → Jackson St, 1st Ave → 3rd St (Central Ave & Van Buren at the origin). Map data is real OpenStreetMap data fetched via the Overpass API — road geometry, lane counts, one-ways, traffic signals, building footprints and heights, and the Valley Metro light-rail tracks.
+The build now spans several merged districts: the **Downtown Core** (Fillmore → Jackson, 1st Ave → 3rd St), **Scottsdale** (Old Town, Scottsdale Stadium), **Arcadia/Camelback**, and **Tempe / ASU** — Mill Ave, Rio Salado, the full campus grid, Tempe Town Lake (with the Mill Ave and light-rail bridges), Tempe Butte ("A" Mountain), Grady Gammage Auditorium, Mullett Arena, and the Tempe Streetcar loop. Map data is real OpenStreetMap data fetched via the Overpass API — road geometry, lane counts, one-ways, traffic signals, building footprints and heights, cycle lanes, canals, rail and streetcar tracks.
 
 To re-fetch or change the area, edit `BBOX`/`ORIGIN` in `scripts/fetch-osm.mjs` and run:
 

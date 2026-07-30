@@ -7,6 +7,7 @@ import rawCapitol from "../assets/city/capitol.json";
 import rawUptown from "../assets/city/uptown.json";
 import rawArcadia from "../assets/city/arcadia.json";
 import rawScottsdale from "../assets/city/scottsdale.json";
+import rawTempe from "../assets/city/tempe.json";
 
 export interface Vec2 {
   x: number;
@@ -129,6 +130,10 @@ export interface CityModel {
   freightRail: { id: number; points: Vec2[] }[];
   /** irrigation canals (Arizona Canal through Arcadia) */
   canals: { id: number; name: string | null; points: Vec2[] }[];
+  /** Tempe streetcar (tram) rails */
+  tram: { id: number; points: Vec2[] }[];
+  /** open water rings (Tempe Town Lake) */
+  water: { id: number; name: string | null; points: Vec2[] }[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** nodeId -> lane indices that can be ENTERED from that node */
   lanesFromNode: Map<number, Lane[]>;
@@ -238,6 +243,7 @@ interface RawCity {
   rail: RailRaw[];
   stops?: StopRaw[];
   canals?: RawCanal[];
+  water?: RawCanal[];
 }
 
 /** Splice two truncated chains of the same OSM element (same id, cut at a
@@ -290,6 +296,7 @@ function mergeRaw(districts: RawCity[]): RawCity {
   const rail = new Map<number, RailRaw>();
   const stops = new Map<number, StopRaw>();
   const canals = new Map<number, RawCanal>();
+  const water = new Map<number, RawCanal>();
   for (const d of districts) {
     for (const r of d.roads) {
       const prev = roads.get(r.id);
@@ -343,6 +350,21 @@ function mergeRaw(districts: RawCity[]): RawCity {
       );
       canals.set(c.id, { id: c.id, name: c.name ?? prev.name, points: s.pts });
     }
+    for (const w of d.water ?? []) {
+      const prev = water.get(w.id);
+      if (!prev) {
+        water.set(w.id, w);
+        continue;
+      }
+      const key = (p: [number, number]) => `${p[0]},${p[1]}`;
+      const s = stitch(
+        prev.points.map(key),
+        prev.points,
+        w.points.map(key),
+        w.points,
+      );
+      water.set(w.id, { id: w.id, name: w.name ?? prev.name, points: s.pts });
+    }
   }
   return {
     roads: [...roads.values()],
@@ -352,6 +374,7 @@ function mergeRaw(districts: RawCity[]): RawCity {
     rail: [...rail.values()],
     stops: [...stops.values()],
     canals: [...canals.values()],
+    water: [...water.values()],
   };
 }
 
@@ -365,6 +388,7 @@ const RAW: RawCity = mergeRaw([
   rawUptown as unknown as RawCity,
   rawArcadia as unknown as RawCity,
   rawScottsdale as unknown as RawCity,
+  rawTempe as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {
@@ -905,6 +929,22 @@ function buildModel(): CityModel {
           points: run,
         }));
       }),
+    tram: data.rail
+      .filter((rw) => rw.kind === "tram")
+      .flatMap((rw) => {
+        const pts = rw.points.map(([x, z]) => v(x, z));
+        return clipToBounds(pts, bounds, 150).map((run) => ({
+          id: rw.id,
+          points: run,
+        }));
+      }),
+    water: (data.water ?? [])
+      .filter((w) => w.points.length > 2)
+      .map((w) => ({
+        id: w.id,
+        name: w.name,
+        points: w.points.map(([x, z]) => v(x, z)),
+      })),
     bounds,
     lanesFromNode,
     roadsAtNode,
