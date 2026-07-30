@@ -21,6 +21,7 @@ Lightweight inventory of what's in the sim. Two views: what a player sees, and w
 - **Roosevelt Row arts district** — the city continues north past Fillmore to McDowell Rd: same streets/signals/traffic, plus procedural Southwest-style murals on corridor walls and the Roosevelt cycle track
 - **Curb parking** — side streets in Roosevelt Row are lined with parallel-parked cars you can crash into
 - **First Friday mode** (F) — the Roosevelt Row art walk: crowds spill onto the corridor sidewalks, strolling slow and stopping to look at the murals
+- **Warehouse district** — south of Jackson: low-rise corrugated warehouses with loading-dock aprons, box freight trucks in the traffic mix, and the Union Pacific rail spur with crossbuck crossings
 
 ### Traffic & signals
 - **Ambient traffic** with lane changes, turn signals, car-following, rush-hour density waves

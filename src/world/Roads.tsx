@@ -75,9 +75,9 @@ export function Roads() {
     );
     const junctionGeo = mergeGeometries(jGeos);
 
-    // Light rail tracks: pairs of thin steel ribbons
+    // Light rail + freight spur tracks: pairs of thin steel ribbons
     const railGeos: THREE.BufferGeometry[] = [];
-    for (const rw of CITY.rail) {
+    for (const rw of [...CITY.rail, ...CITY.freightRail]) {
       for (const off of [-0.72, 0.72]) {
         const shifted = rw.points.map((p, i) => {
           const pPrev = rw.points[Math.max(0, i - 1)];

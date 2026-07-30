@@ -10,6 +10,7 @@ import {
   type Obstacle,
 } from "./agent";
 import { trafficState } from "./registry";
+import { CITY, type Lane } from "../world/cityModel";
 import { emergencyUnits } from "./Emergency";
 import { playerState } from "../vehicle/PlayerCar";
 import { dayNight } from "../world/dayNight";
@@ -33,6 +34,26 @@ interface CarEntity {
   blinkL: THREE.MeshStandardMaterial;
   blinkR: THREE.MeshStandardMaterial;
   active: boolean;
+  truck: boolean;
+}
+
+/** Box-truck fleet colors (delivery/freight). */
+const TRUCK_COLORS = ["#e8e8e8", "#b8a888", "#8c1f28", "#1f3f8c", "#c0c5c9"];
+
+let warehouseLaneCache: Lane[] | null = null;
+/** Drivable lanes touching the warehouse district (z > 430). */
+function warehouseLanes() {
+  if (!warehouseLaneCache) {
+    warehouseLaneCache = CITY.lanes.filter(
+      (l) =>
+        l.drivable && l.points.length > 8 && l.points.some((p) => p.z > 430),
+    );
+  }
+  return warehouseLaneCache.length ? warehouseLaneCache : null;
+}
+function laneFor(truck: boolean) {
+  const wl = truck ? warehouseLanes() : null;
+  return wl ? wl[Math.floor(Math.random() * wl.length)] : randomLane();
 }
 
 /** traffic density 0..1 for a given hour of day (0-24; Phoenix commute) */
@@ -133,6 +154,76 @@ function buildCarGroup(
   return g;
 }
 
+/** Box freight truck: cargo box + cab, ~6.4 m long. */
+function buildTruckGroup(
+  color: string,
+  wheelMat: THREE.Material,
+  blinkers: Blinkers,
+): THREE.Group {
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(
+    new THREE.BoxGeometry(2.25, 2.3, 4.8),
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.55,
+      metalness: 0.25,
+    }),
+  );
+  box.position.set(0, 1.55, -0.9);
+  box.castShadow = true;
+  g.add(box);
+  const cab = new THREE.Mesh(
+    new THREE.BoxGeometry(2.0, 1.3, 1.9),
+    new THREE.MeshStandardMaterial({
+      color: "#d8dadd",
+      roughness: 0.4,
+      metalness: 0.4,
+    }),
+  );
+  cab.position.set(0, 0.95, 2.05);
+  cab.castShadow = true;
+  g.add(cab);
+  const tail = new THREE.Mesh(
+    new THREE.BoxGeometry(1.5, 0.12, 0.06),
+    trafficTailMat,
+  );
+  tail.position.set(0, 0.8, -3.32);
+  g.add(tail);
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(1.5, 0.12, 0.06),
+    trafficHeadMat,
+  );
+  head.position.set(0, 0.55, 3.02);
+  g.add(head);
+  const blinkGeo = new THREE.BoxGeometry(0.24, 0.11, 0.06);
+  for (const [sx, mat] of [
+    [-0.78, blinkers.blinkL],
+    [0.78, blinkers.blinkR],
+  ] as const) {
+    const f = new THREE.Mesh(blinkGeo, mat);
+    f.position.set(sx, 0.55, 3.04);
+    g.add(f);
+    const r = new THREE.Mesh(blinkGeo, mat);
+    r.position.set(sx, 0.8, -3.34);
+    g.add(r);
+  }
+  const wheel = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 10);
+  wheel.rotateZ(Math.PI / 2);
+  for (const [wx, wz] of [
+    [-0.85, 1.95],
+    [0.85, 1.95],
+    [-0.85, -1.4],
+    [0.85, -1.4],
+    [-0.85, -2.4],
+    [0.85, -2.4],
+  ] as const) {
+    const w = new THREE.Mesh(wheel, wheelMat);
+    w.position.set(wx, 0.36, wz);
+    g.add(w);
+  }
+  return g;
+}
+
 export function TrafficManager() {
   const cars = useRef<CarEntity[]>([]);
 
@@ -165,7 +256,26 @@ export function TrafficManager() {
       const group = buildCarGroup(color, geos, wheelMat, { blinkL, blinkR });
       group.position.copy(agent.pos);
       group.rotation.y = agent.heading;
-      arr.push({ agent, group, blinkL, blinkR, active: true });
+      const truck = i % 7 === 3;
+      if (truck) {
+        const fresh = spawnOnLane(
+          laneFor(true),
+          Math.random(),
+          0.78 + Math.random() * 0.1,
+        );
+        agent.pos.copy(fresh.pos);
+        Object.assign(agent, fresh);
+        const tg = buildTruckGroup(
+          TRUCK_COLORS[((i / 7) | 0) % TRUCK_COLORS.length],
+          wheelMat,
+          { blinkL, blinkR },
+        );
+        tg.position.copy(agent.pos);
+        tg.rotation.y = agent.heading;
+        arr.push({ agent, group: tg, blinkL, blinkR, active: true, truck });
+        continue;
+      }
+      arr.push({ agent, group, blinkL, blinkR, active: true, truck });
     }
     cars.current = arr;
     return arr;
@@ -194,7 +304,11 @@ export function TrafficManager() {
           do {
             Object.assign(
               c.agent,
-              spawnOnLane(randomLane(), Math.random(), c.agent.maxSpeedScale),
+              spawnOnLane(
+                laneFor(c.truck),
+                Math.random(),
+                c.agent.maxSpeedScale,
+              ),
             );
           } while (
             --tries > 0 &&
@@ -253,7 +367,7 @@ export function TrafficManager() {
       });
       if (!ok) {
         const fresh = spawnOnLane(
-          randomLane(),
+          laneFor(c.truck),
           Math.random(),
           c.agent.maxSpeedScale,
         );

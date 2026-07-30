@@ -1,5 +1,6 @@
 import rawDowntown from "../assets/city/downtown-core.json";
 import rawRoosevelt from "../assets/city/roosevelt-row.json";
+import rawWarehouse from "../assets/city/warehouse.json";
 
 export interface Vec2 {
   x: number;
@@ -36,6 +37,8 @@ export interface SignalRaw {
 export interface RailRaw {
   id: number;
   points: [number, number][];
+  /** railway tag: light_rail (default for older fetches) or rail (freight) */
+  kind?: string;
 }
 
 export interface LaneEvent {
@@ -106,6 +109,8 @@ export interface CityModel {
   clusters: SignalCluster[];
   junctions: Junction[];
   rail: { id: number; points: Vec2[] }[];
+  /** freight rail (Union Pacific spur through the warehouse district) */
+  freightRail: { id: number; points: Vec2[] }[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** nodeId -> lane indices that can be ENTERED from that node */
   lanesFromNode: Map<number, Lane[]>;
@@ -288,7 +293,11 @@ function mergeRaw(districts: RawCity[]): RawCity {
         rl.points.map(key),
         rl.points,
       );
-      rail.set(rl.id, { id: rl.id, points: s.pts });
+      rail.set(rl.id, {
+        id: rl.id,
+        points: s.pts,
+        kind: rl.kind ?? prev.kind,
+      });
     }
   }
   return {
@@ -303,6 +312,7 @@ function mergeRaw(districts: RawCity[]): RawCity {
 const RAW: RawCity = mergeRaw([
   rawDowntown as unknown as RawCity,
   rawRoosevelt as unknown as RawCity,
+  rawWarehouse as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {
@@ -778,13 +788,24 @@ function buildModel(): CityModel {
     clusters,
     junctions,
     parked,
-    rail: data.rail.flatMap((rw) => {
-      const pts = rw.points.map(([x, z]) => v(x, z));
-      return clipToBounds(pts, bounds, 150).map((run) => ({
-        id: rw.id,
-        points: run,
-      }));
-    }),
+    rail: data.rail
+      .filter((rw) => !rw.kind || rw.kind === "light_rail")
+      .flatMap((rw) => {
+        const pts = rw.points.map(([x, z]) => v(x, z));
+        return clipToBounds(pts, bounds, 150).map((run) => ({
+          id: rw.id,
+          points: run,
+        }));
+      }),
+    freightRail: data.rail
+      .filter((rw) => rw.kind === "rail")
+      .flatMap((rw) => {
+        const pts = rw.points.map(([x, z]) => v(x, z));
+        return clipToBounds(pts, bounds, 150).map((run) => ({
+          id: rw.id,
+          points: run,
+        }));
+      }),
     bounds,
     lanesFromNode,
     roadsAtNode,

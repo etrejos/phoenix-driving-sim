@@ -11,6 +11,7 @@ const BUCKETS = [
   { color: "#8d8d90", roughness: 0.7, metalness: 0.15 }, // modern gray
   { color: "#5f7f92", roughness: 0.25, metalness: 0.65 }, // glass tower
   { color: "#7d7a75", roughness: 0.9, metalness: 0.05 }, // concrete/parking
+  { color: "#9d968a", roughness: 0.8, metalness: 0.3 }, // corrugated warehouse
 ];
 const ROOF_COLOR = "#4e4a46";
 
@@ -284,9 +285,135 @@ function buildMurals(): THREE.Mesh[] {
   return meshes;
 }
 
+/** Loading docks on the street-facing walls of warehouse-district buildings:
+ *  a raised concrete apron + dark dock doors spaced along the wall. */
+function buildDocks(): THREE.Mesh[] {
+  const roadPts: THREE.Vector2[] = [];
+  for (const r of CITY.roads)
+    for (const p of r.points)
+      if (p.z > 430) roadPts.push(new THREE.Vector2(p.x, p.z));
+  if (!roadPts.length) return [];
+  const nearestRoad = (x: number, z: number): THREE.Vector2 => {
+    let best = roadPts[0],
+      bd = Infinity;
+    for (const p of roadPts) {
+      const d = (p.x - x) ** 2 + (p.y - z) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = p;
+      }
+    }
+    return best;
+  };
+
+  const doors: THREE.BufferGeometry[] = [];
+  const aprons: THREE.BufferGeometry[] = [];
+  let used = 0;
+  for (const b of CITY.buildings) {
+    if (used >= 28) break;
+    if (b.name && LANDMARKS[b.name]) continue;
+    const isWarehouse = /warehouse|industrial/.test(b.type);
+    const fp = sanitizeFootprint(b.footprint);
+    if (!fp || b.height < 5 || b.height > 24) continue;
+    let cx = 0,
+      cz = 0;
+    for (const [x, z] of fp) {
+      cx += x;
+      cz += z;
+    }
+    cx /= fp.length;
+    cz /= fp.length;
+    if (cz < 430) continue;
+    if (!isWarehouse && cz < 480) continue;
+    if ((Math.abs(Math.sin(b.id * 2.9)) * 10000) % 1 > 0.6) continue;
+
+    // longest edge facing the nearest road
+    let best: {
+      mid: [number, number];
+      out: [number, number];
+      len: number;
+    } | null = null;
+    for (let i = 0; i < fp.length; i++) {
+      const [x1, z1] = fp[i];
+      const [x2, z2] = fp[(i + 1) % fp.length];
+      const len = Math.hypot(x2 - x1, z2 - z1);
+      if (len < 14) continue;
+      const mx = (x1 + x2) / 2,
+        mz = (z1 + z2) / 2;
+      let nx = -(z2 - z1) / len,
+        nz = (x2 - x1) / len;
+      if (nx * (mx - cx) + nz * (mz - cz) < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+      const sp = nearestRoad(mx, mz);
+      const sd = Math.hypot(sp.x - mx, sp.y - mz) || 1;
+      const score = (nx * (sp.x - mx) + nz * (sp.y - mz)) / sd;
+      if (score > 0.5 && (!best || len > best.len))
+        best = { mid: [mx, mz], out: [nx, nz], len };
+    }
+    if (!best) continue;
+    used++;
+
+    const ang = Math.atan2(best.out[0], best.out[1]);
+    const tx = best.out[1],
+      tz = -best.out[0]; // wall tangent
+    const apron = new THREE.BoxGeometry(best.len * 0.8, 1.1, 3.4);
+    apron.rotateY(ang);
+    apron.translate(
+      best.mid[0] + best.out[0] * 1.85,
+      0.55,
+      best.mid[1] + best.out[1] * 1.85,
+    );
+    aprons.push(apron);
+    const n = Math.floor(best.len / 5.5);
+    for (let i = 0; i < n; i++) {
+      const s = (i + 0.5) * (best.len / n) - best.len / 2;
+      const door = new THREE.BoxGeometry(2.4, 2.6, 0.15);
+      door.rotateY(ang);
+      door.translate(
+        best.mid[0] + tx * s + best.out[0] * 0.12,
+        1.45,
+        best.mid[1] + tz * s + best.out[1] * 0.12,
+      );
+      doors.push(door);
+    }
+  }
+
+  const meshes: THREE.Mesh[] = [];
+  if (aprons.length)
+    meshes.push(
+      new THREE.Mesh(
+        mergeGeometries(aprons),
+        new THREE.MeshStandardMaterial({ color: "#8a867e", roughness: 0.95 }),
+      ),
+    );
+  if (doors.length)
+    meshes.push(
+      new THREE.Mesh(
+        mergeGeometries(doors),
+        new THREE.MeshStandardMaterial({
+          color: "#3a3d40",
+          roughness: 0.6,
+          metalness: 0.4,
+        }),
+      ),
+    );
+  return meshes;
+}
+
 function bucketFor(b: BuildingRaw): number {
   if (b.type === "parking" || b.type === "garage" || b.type === "garages")
     return 5;
+  if (/warehouse|industrial/.test(b.type)) return 6;
+  // warehouse district (south of Jackson): low-rise gets the corrugated look
+  if (b.height < 16) {
+    let cz = 0;
+    for (const [, z] of b.footprint) cz += z;
+    cz /= b.footprint.length;
+    if (cz > 480 && (Math.abs(Math.sin(b.id * 5.31)) * 10000) % 1 < 0.7)
+      return 6;
+  }
   if (b.height >= 40) return 4; // towers are glass
   const h = Math.abs(Math.sin(b.id * 7.13) * 10000) % 1;
   if (b.type === "office" || b.type === "commercial") return h < 0.5 ? 3 : 1;
@@ -294,7 +421,7 @@ function bucketFor(b: BuildingRaw): number {
 }
 
 export function Buildings() {
-  const { bucketMeshes, roofMesh, landmarkMeshes, muralMeshes } =
+  const { bucketMeshes, roofMesh, landmarkMeshes, muralMeshes, dockMeshes } =
     useMemo(() => {
       const perBucket: THREE.BufferGeometry[][] = BUCKETS.map(() => []);
       const roofs: THREE.BufferGeometry[] = [];
@@ -478,6 +605,7 @@ export function Buildings() {
         roofMesh,
         landmarkMeshes,
         muralMeshes: buildMurals(),
+        dockMeshes: buildDocks(),
       };
     }, []);
 
@@ -491,6 +619,9 @@ export function Buildings() {
       ))}
       {muralMeshes.map((m, i) => (
         <primitive key={`mu${i}`} object={m} />
+      ))}
+      {dockMeshes.map((m, i) => (
+        <primitive key={`dk${i}`} object={m} />
       ))}
       <primitive object={roofMesh} />
     </group>
