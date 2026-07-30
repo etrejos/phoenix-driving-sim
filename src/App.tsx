@@ -10,6 +10,7 @@ import { TrafficManager } from "./traffic/TrafficManager";
 import { Emergency } from "./traffic/Emergency";
 import { Train } from "./traffic/Train";
 import { Cyclists } from "./traffic/Cyclists";
+import { GolfCarts } from "./traffic/GolfCarts";
 import { Scooters } from "./traffic/Scooters";
 import { Pedestrians } from "./traffic/Pedestrians";
 import { SignalTicker } from "./traffic/SignalTicker";
@@ -37,6 +38,7 @@ export default function App() {
         <Emergency />
         <Train />
         <Cyclists />
+        <GolfCarts />
         <Scooters />
         <Pedestrians />
         <CityAudio />

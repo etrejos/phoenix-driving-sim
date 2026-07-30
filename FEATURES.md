@@ -27,6 +27,7 @@ Lightweight inventory of what's in the sim. Two views: what a player sees, and w
 - **Capitol District** — west to 19th Ave: the government campus (Capitol, Senate, House, courts), the Capitol's copper dome, and the Wesley Bolin Plaza memorials (USS Arizona anchor + gun barrel, obelisks, flags)
 - **Uptown** — Central Ave continues north past Camelback Rd (6-lane signalized arterial): Uptown Plaza retail row + 1950s pylon sign, light rail runs on to the Camelback/Central station
 - **Arcadia** — east to 52nd St: citrus orchard rows on big ranch lots, the Arizona Canal (bank + water ribbons) with trail cyclists shuttling the bank, and a close-up Camelback Mountain backdrop (two-hump profile, fog-immune)
+- **Old Town Scottsdale** — Camelback corridor continues to 75th St; golf carts putter the Main St pedestrian core, and at night the district lights up: neon storefront signs + string lights over Main St
 
 ### Traffic & signals
 - **Ambient traffic** with lane changes, turn signals, car-following, rush-hour density waves

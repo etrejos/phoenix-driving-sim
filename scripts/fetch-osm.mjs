@@ -25,6 +25,8 @@ const DISTRICTS = {
   'uptown': { south: 33.5015, west: -112.0820, north: 33.5270, east: -112.0590 },
   // Arcadia: 7th St (W, overlap) -> 52nd St, Indian School -> Lincoln
   'arcadia': { south: 33.4880, west: -112.0540, north: 33.5350, east: -111.9850 },
+  // Scottsdale: 56th St (W, overlap Arcadia) -> 75th St, Osborn -> Indian Bend
+  'scottsdale': { south: 33.4820, west: -111.9850, north: 33.5180, east: -111.9050 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
