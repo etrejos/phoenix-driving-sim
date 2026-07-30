@@ -35,6 +35,7 @@ interface CarEntity {
   blinkR: THREE.MeshStandardMaterial;
   active: boolean;
   truck: boolean;
+  bus: boolean;
 }
 
 /** Box-truck fleet colors (delivery/freight). */
@@ -51,9 +52,35 @@ function warehouseLanes() {
   }
   return warehouseLaneCache.length ? warehouseLaneCache : null;
 }
-function laneFor(truck: boolean) {
+let busLaneCache: Lane[] | null = null;
+/** Bus-only lanes (Midtown Central Ave curb lanes). */
+function busLanes() {
+  if (!busLaneCache) {
+    busLaneCache = CITY.lanes.filter(
+      (l) => l.drivable && l.busOnly && l.points.length > 8,
+    );
+  }
+  return busLaneCache.length ? busLaneCache : null;
+}
+let carLaneCache: Lane[] | null = null;
+/** Regular traffic lanes (bus-only lanes excluded). */
+function carLanes(): Lane[] {
+  if (!carLaneCache) {
+    carLaneCache = CITY.lanes.filter(
+      (l) => l.drivable && !l.busOnly && l.points.length > 8,
+    );
+  }
+  return carLaneCache;
+}
+function laneFor(truck: boolean, bus = false): Lane {
+  if (bus) {
+    const bl = busLanes();
+    if (bl) return bl[Math.floor(Math.random() * bl.length)];
+  }
   const wl = truck ? warehouseLanes() : null;
-  return wl ? wl[Math.floor(Math.random() * wl.length)] : randomLane();
+  if (wl) return wl[Math.floor(Math.random() * wl.length)];
+  const cl = carLanes();
+  return cl.length ? cl[Math.floor(Math.random() * cl.length)] : randomLane();
 }
 
 /** traffic density 0..1 for a given hour of day (0-24; Phoenix commute) */
@@ -224,6 +251,78 @@ function buildTruckGroup(
   return g;
 }
 
+/** Valley Metro transit bus: white body, teal skirt, long window band. */
+function buildBusGroup(
+  wheelMat: THREE.Material,
+  blinkers: Blinkers,
+): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(2.5, 2.4, 10.6),
+    new THREE.MeshStandardMaterial({
+      color: "#e9e9e6",
+      roughness: 0.5,
+      metalness: 0.2,
+    }),
+  );
+  body.position.set(0, 1.6, -0.3);
+  body.castShadow = true;
+  g.add(body);
+  const skirt = new THREE.Mesh(
+    new THREE.BoxGeometry(2.54, 0.5, 10.64),
+    new THREE.MeshStandardMaterial({ color: "#0e8fa3", roughness: 0.55 }),
+  );
+  skirt.position.set(0, 0.62, -0.3);
+  g.add(skirt);
+  const windows = new THREE.Mesh(
+    new THREE.BoxGeometry(2.56, 0.85, 9.6),
+    new THREE.MeshStandardMaterial({
+      color: "#18222b",
+      roughness: 0.12,
+      metalness: 0.7,
+    }),
+  );
+  windows.position.set(0, 2.1, -0.5);
+  g.add(windows);
+  const tail = new THREE.Mesh(
+    new THREE.BoxGeometry(1.6, 0.12, 0.06),
+    trafficTailMat,
+  );
+  tail.position.set(0, 0.9, -5.62);
+  g.add(tail);
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(1.6, 0.12, 0.06),
+    trafficHeadMat,
+  );
+  head.position.set(0, 0.7, 5.02);
+  g.add(head);
+  const blinkGeo = new THREE.BoxGeometry(0.26, 0.12, 0.06);
+  for (const [sx, mat] of [
+    [-0.85, blinkers.blinkL],
+    [0.85, blinkers.blinkR],
+  ] as const) {
+    const f = new THREE.Mesh(blinkGeo, mat);
+    f.position.set(sx, 0.7, 5.04);
+    g.add(f);
+    const r = new THREE.Mesh(blinkGeo, mat);
+    r.position.set(sx, 0.9, -5.64);
+    g.add(r);
+  }
+  const wheel = new THREE.CylinderGeometry(0.42, 0.42, 0.3, 10);
+  wheel.rotateZ(Math.PI / 2);
+  for (const [wx, wz] of [
+    [-1.0, 3.4],
+    [1.0, 3.4],
+    [-1.0, -3.6],
+    [1.0, -3.6],
+  ] as const) {
+    const w = new THREE.Mesh(wheel, wheelMat);
+    w.position.set(wx, 0.42, wz);
+    g.add(w);
+  }
+  return g;
+}
+
 export function TrafficManager() {
   const cars = useRef<CarEntity[]>([]);
 
@@ -272,10 +371,55 @@ export function TrafficManager() {
         );
         tg.position.copy(agent.pos);
         tg.rotation.y = agent.heading;
-        arr.push({ agent, group: tg, blinkL, blinkR, active: true, truck });
+        agent.laneFilter = (l) => !!l.busOnly;
+        arr.push({
+          agent,
+          group: tg,
+          blinkL,
+          blinkR,
+          active: true,
+          truck,
+          bus: false,
+        });
         continue;
       }
-      arr.push({ agent, group, blinkL, blinkR, active: true, truck });
+      agent.laneFilter = (l) => !!l.busOnly;
+      arr.push({
+        agent,
+        group,
+        blinkL,
+        blinkR,
+        active: true,
+        truck,
+        bus: false,
+      });
+    }
+    // Valley Metro buses: restricted to the Midtown Central Ave bus lanes
+    for (let b = 0; b < 3; b++) {
+      const agent = spawnOnLane(
+        laneFor(false, true),
+        Math.random(),
+        0.68 + Math.random() * 0.06,
+      );
+      agent.laneFilter = (l) => !l.busOnly; // stay in the bus lanes
+      const blinkL = new THREE.MeshStandardMaterial({
+        color: "#3a2a10",
+        emissive: "#ffb020",
+        emissiveIntensity: 0,
+      });
+      const blinkR = blinkL.clone();
+      const group = buildBusGroup(wheelMat, { blinkL, blinkR });
+      group.position.copy(agent.pos);
+      group.rotation.y = agent.heading;
+      arr.push({
+        agent,
+        group,
+        blinkL,
+        blinkR,
+        active: true,
+        truck: false,
+        bus: true,
+      });
     }
     cars.current = arr;
     return arr;
@@ -291,6 +435,7 @@ export function TrafficManager() {
       Math.round(list.length * rushDensity(dayNight.t)),
     );
     list.forEach((c, i) => {
+      if (c.bus) return; // buses always run their route
       const dP = Math.hypot(
         c.agent.pos.x - playerState.pos.x,
         c.agent.pos.z - playerState.pos.z,
@@ -305,7 +450,7 @@ export function TrafficManager() {
             Object.assign(
               c.agent,
               spawnOnLane(
-                laneFor(c.truck),
+                laneFor(c.truck, c.bus),
                 Math.random(),
                 c.agent.maxSpeedScale,
               ),
@@ -367,17 +512,17 @@ export function TrafficManager() {
       });
       if (!ok) {
         const fresh = spawnOnLane(
-          laneFor(c.truck),
+          laneFor(c.truck, c.bus),
           Math.random(),
           c.agent.maxSpeedScale,
         );
         Object.assign(c.agent, fresh);
       }
-      // occasional lane changes
+      // occasional lane changes (buses hold the bus lane)
       c.agent.changeT -= dt;
       if (c.agent.changeT <= 0) {
         c.agent.changeT = 8 + Math.random() * 14;
-        tryLaneChange(c.agent, allAgents);
+        if (!c.bus) tryLaneChange(c.agent, allAgents);
       }
       c.group.position.set(c.agent.pos.x, 0, c.agent.pos.z);
       c.group.rotation.y = c.agent.heading;

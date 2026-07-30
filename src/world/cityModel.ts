@@ -68,6 +68,8 @@ export interface Lane {
   startNodeId: number;
   endNodeId: number;
   drivable: boolean; // false for alleys/service (render only)
+  /** curb lane reserved for buses (Midtown Central Ave) */
+  busOnly?: boolean;
 }
 
 export interface Road {
@@ -612,6 +614,27 @@ function buildModel(): CityModel {
     }
   }
 
+  // --- Bus-only curb lanes: Central Ave north of McDowell (Midtown) ---
+  const roadById = new Map(roads.map((r) => [r.id, r]));
+  const centralCurb = new Map<string, Lane[]>();
+  for (const l of lanes) {
+    if (!l.drivable) continue;
+    const road = roadById.get(l.roadId);
+    if (!road?.name?.includes("Central Avenue")) continue;
+    let cz = 0;
+    for (const p of l.points) cz += p.z;
+    cz /= l.points.length;
+    if (cz > -1250) continue;
+    const k = `${l.roadId}:${l.dir}`;
+    const arr = centralCurb.get(k) ?? [];
+    arr.push(l);
+    centralCurb.set(k, arr);
+  }
+  for (const arr of centralCurb.values()) {
+    arr.sort((a, b) => b.laneIndex - a.laneIndex);
+    arr[0].busOnly = true; // highest laneIndex = curb lane
+  }
+
   for (const lane of lanes) {
     if (!lane.drivable) continue;
     const arr = lanesFromNode.get(lane.startNodeId) || [];
@@ -889,19 +912,24 @@ export const CITY = buildModel();
 // debug/verification aid
 (window as unknown as { __city: typeof CITY }).__city = CITY;
 
-/** Pick a continuation lane when arriving at `nodeId` from `fromLane`. */
+/** Pick a continuation lane when arriving at `nodeId` from `fromLane`.
+ *  `avoid` demotes matching lanes (used only when nothing else continues). */
 export function nextLane(
   lane: Lane,
   rand: () => number = Math.random,
+  avoid?: (l: Lane) => boolean,
 ): Lane | null {
   const candidates = CITY.lanesFromNode.get(lane.endNodeId);
   if (!candidates || candidates.length === 0) return null;
+  // Lanes matching the avoid predicate are only used as a last resort
+  const preferred = avoid ? candidates.filter((c) => !avoid(c)) : candidates;
+  const pool = preferred.length ? preferred : candidates;
   // Prefer continuing on same-named road / straightest heading change
   const endDir = dirAtEnd(lane);
   let best: Lane | null = null;
   let bestScore = -Infinity;
   const scored: { lane: Lane; score: number }[] = [];
-  for (const c of candidates) {
+  for (const c of pool) {
     if (c.roadId === lane.roadId && c.dir !== lane.dir) continue; // no U-turn onto same road
     const startDir = dirAtStart(c);
     const dot = endDir.x * startDir.x + endDir.z * startDir.z;

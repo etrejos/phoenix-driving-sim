@@ -33,6 +33,7 @@ Lightweight inventory of what's in the sim. Two views: what a player sees, and w
 - **Real-world phasing** — left-arrow lamps and protected phases only where OSM shows a left-turn lane; minor-street approaches are permissive-only. Audible crossing beacons only where OSM marks signalized crossings
 - **Emergency vehicles** — police units with strobes + two-tone sirens; traffic pulls right and stops
 - **Valley Metro light rail** — trains on Washington/Jefferson with crossing bells and preemption
+- **Bus-only lanes** — Midtown Central Ave curb lanes are bus-only: traffic keeps out, Valley Metro buses (white + teal) run the corridor
 - **Cyclists + scooters** — protected green bike lanes from OSM tags, downtown e-scooters
 - **Pedestrians** — sidewalk walking, signal-aware crossings (with PHX chirp/cuckoo audible beacons), jaywalking with near-miss dash/hesitate
 

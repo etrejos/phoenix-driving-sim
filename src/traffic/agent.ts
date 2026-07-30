@@ -31,6 +31,8 @@ export interface Agent {
   leftTurn: { x: number; z: number; clusterId: number } | null;
   /** override lane-continuation choice (e.g. police pursuit); default nextLane */
   router?: (lane: Lane) => Lane | null;
+  /** demote matching lanes in routing/lane changes (e.g. bus-only lanes) */
+  laneFilter?: (lane: Lane) => boolean;
 }
 
 let drivableCache: Lane[] | null = null;
@@ -114,9 +116,10 @@ export function tryLaneChange(
   const group = laneGroup(a.lane);
   if (group.length < 2) return false;
   const i = group.indexOf(a.lane);
-  const options: Lane[] = [];
+  let options: Lane[] = [];
   if (i > 0) options.push(group[i - 1]);
   if (i < group.length - 1) options.push(group[i + 1]);
+  if (a.laneFilter) options = options.filter((o) => !a.laneFilter!(o));
   if (!options.length) return false;
   const target = options[Math.floor(rand() * options.length)];
 
@@ -196,7 +199,9 @@ export function updateAgent(
 
   // --- extend path at lane end ---
   if (a.wpIdx > a.wps.length - 6) {
-    const nl = (a.router ?? nextLane)(a.lane);
+    const nl = a.router
+      ? a.router(a.lane)
+      : nextLane(a.lane, Math.random, a.laneFilter);
     if (!nl) {
       if (a.wpIdx >= a.wps.length - 1) return false;
     } else {
