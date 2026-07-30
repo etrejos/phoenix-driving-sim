@@ -8,10 +8,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "fetch-city": "node scripts/fetch-osm.mjs",
-    "fetch-city:all": "node scripts/fetch-osm.mjs downtown-core && node scripts/fetch-osm.mjs roosevelt-row && node scripts/fetch-osm.mjs warehouse && node scripts/fetch-osm.mjs midtown",
+    "fetch-city:all": "node scripts/fetch-osm.mjs downtown-core && node scripts/fetch-osm.mjs roosevelt-row && node scripts/fetch-osm.mjs warehouse && node scripts/fetch-osm.mjs midtown && node scripts/fetch-osm.mjs heritage",
     "fetch-city:roosevelt": "node scripts/fetch-osm.mjs roosevelt-row",
     "fetch-city:warehouse": "node scripts/fetch-osm.mjs warehouse",
-    "fetch-city:midtown": "node scripts/fetch-osm.mjs midtown"
+    "fetch-city:midtown": "node scripts/fetch-osm.mjs midtown",
+    "fetch-city:heritage": "node scripts/fetch-osm.mjs heritage"
   },
   "dependencies": {
     "@react-three/drei": "^9.114.0",

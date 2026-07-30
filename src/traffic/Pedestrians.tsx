@@ -1,7 +1,13 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY, sidewalksFor, type Road, type Vec2 } from "../world/cityModel";
+import {
+  CITY,
+  HERITAGE_PLAZA,
+  sidewalksFor,
+  type Road,
+  type Vec2,
+} from "../world/cityModel";
 import { SIGNALS } from "./signals";
 import { playerState } from "../vehicle/PlayerCar";
 import { useSim } from "../state/store";
@@ -9,6 +15,8 @@ import { useSim } from "../state/store";
 const PED_COUNT = 36;
 /** Extra art-walk crowd when First Friday (F) is on. */
 const CROWD_COUNT = 90;
+/** Museum-plaza event goers (always on at Heritage Square). */
+const PLAZA_COUNT = 14;
 const SHIRTS = [
   "#e8e0d0",
   "#4a6fa5",
@@ -62,6 +70,9 @@ interface Ped {
   jayStartD: number; // crossing distance at jaywalk start
   /** First Friday art-walk crowd member */
   crowd: boolean;
+  /** museum-plaza event goer: wanders the plaza disc freely */
+  plaza: boolean;
+  wanderTarget: { x: number; z: number } | null;
   mingleT: number; // until the next stop-to-look break
   mingleLeft: number; // remaining stand-still time
   bob: number;
@@ -115,6 +126,8 @@ function spawnPed(group: THREE.Group): Ped {
     jayT: 6 + Math.random() * 30,
     jayStartD: 0,
     crowd: false,
+    plaza: false,
+    wanderTarget: null,
     mingleT: 0,
     mingleLeft: 0,
     bob: Math.random() * 10,
@@ -152,11 +165,89 @@ function spawnCrowdPed(group: THREE.Group): Ped {
     jayT: Infinity,
     jayStartD: 0,
     crowd: true,
+    plaza: false,
+    wanderTarget: null,
     mingleT: 2 + Math.random() * 8,
     mingleLeft: 0,
     bob: Math.random() * 10,
     group,
   };
+}
+
+/** Museum-plaza event goer: wanders the Heritage Square plaza disc. */
+function spawnPlazaPed(group: THREE.Group): Ped {
+  const a = Math.random() * Math.PI * 2;
+  const r = 3 + Math.random() * 25;
+  return {
+    pos: new THREE.Vector3(
+      HERITAGE_PLAZA.x + Math.cos(a) * r,
+      0,
+      HERITAGE_PLAZA.z + Math.sin(a) * r * 0.7,
+    ),
+    heading: Math.random() * Math.PI * 2,
+    speed: 0.5 + Math.random() * 0.45,
+    road: walkableRoads()[0],
+    side: "left",
+    idx: 0,
+    forward: 1,
+    mode: "walk",
+    waitT: 0,
+    waited: 0,
+    target: null,
+    next: null,
+    crossCluster: null,
+    crossAxis: null,
+    jay: false,
+    jayT: Infinity,
+    jayStartD: 0,
+    crowd: true,
+    plaza: true,
+    wanderTarget: null,
+    mingleT: 2 + Math.random() * 9,
+    mingleLeft: 0,
+    bob: Math.random() * 10,
+    group,
+  };
+}
+
+/** Plaza event behavior: wander to a point, linger, wander on. */
+function updatePlazaPed(p: Ped, dt: number) {
+  p.bob += dt * 6;
+  let moving = false;
+  p.mingleT -= dt;
+  if (p.mingleT <= 0) {
+    p.mingleT = 6 + Math.random() * 16;
+    p.mingleLeft = 2.5 + Math.random() * 10;
+  }
+  if (p.mingleLeft > 0) {
+    p.mingleLeft -= dt;
+  } else {
+    if (!p.wanderTarget) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 3 + Math.random() * 25;
+      p.wanderTarget = {
+        x: HERITAGE_PLAZA.x + Math.cos(a) * r,
+        z: HERITAGE_PLAZA.z + Math.sin(a) * r * 0.7,
+      };
+    }
+    const dx = p.wanderTarget.x - p.pos.x,
+      dz = p.wanderTarget.z - p.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.8) {
+      p.wanderTarget = null;
+    } else {
+      p.heading = Math.atan2(dx, dz);
+      p.pos.x += (dx / d) * Math.min(p.speed * dt, d);
+      p.pos.z += (dz / d) * Math.min(p.speed * dt, d);
+      moving = true;
+    }
+  }
+  p.group.position.set(
+    p.pos.x,
+    moving ? Math.abs(Math.sin(p.bob)) * 0.045 : 0,
+    p.pos.z,
+  );
+  p.group.rotation.y = p.heading;
 }
 
 /** Decide what to do when the ped reaches the end of its sidewalk segment. */
@@ -468,6 +559,16 @@ export function Pedestrians() {
     }
     return arr;
   }, []);
+  const plaza = useMemo(() => {
+    const arr: Ped[] = [];
+    for (let i = 0; i < PLAZA_COUNT; i++) {
+      const group = buildPed(SHIRTS[(i + 5) % SHIRTS.length]);
+      const ped = spawnPlazaPed(group);
+      group.position.copy(ped.pos);
+      arr.push(ped);
+    }
+    return arr;
+  }, []);
   const fridayOn = useRef(false);
 
   useFrame((_, rawDt) => {
@@ -482,6 +583,7 @@ export function Pedestrians() {
     }
     for (const p of entities) updatePed(p, dt);
     if (fridayOn.current) for (const p of crowd) updatePed(p, dt);
+    for (const p of plaza) updatePlazaPed(p, dt);
   });
 
   return (
@@ -491,6 +593,9 @@ export function Pedestrians() {
       ))}
       {crowd.map((e, i) => (
         <primitive key={`c${i}`} object={e.group} />
+      ))}
+      {plaza.map((e, i) => (
+        <primitive key={`p${i}`} object={e.group} />
       ))}
     </group>
   );

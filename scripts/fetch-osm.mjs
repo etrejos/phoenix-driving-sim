@@ -17,6 +17,8 @@ const DISTRICTS = {
   'warehouse': { south: 33.4385, west: -112.0789, north: 33.4485, east: -112.0635 },
   // Midtown / Central Corridor: McDowell (S, overlap) -> Camelback Rd (N)
   'midtown': { south: 33.4628, west: -112.0789, north: 33.5035, east: -112.0635 },
+  // Heritage Square & east downtown: 3rd St (W, overlap) -> 7th St (E)
+  'heritage': { south: 33.4448, west: -112.0642, north: 33.4577, east: -112.0540 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];

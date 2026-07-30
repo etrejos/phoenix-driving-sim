@@ -4,6 +4,7 @@ import { Palms, Streetlights, TrafficSignals } from "./Props";
 import { ParkedCars } from "./ParkedCars";
 import { FreightCrossings } from "./FreightRail";
 import { RailStations } from "./RailStations";
+import { Plaza } from "./Plaza";
 import { SceneEnvironment } from "./Environment";
 
 export function City() {
@@ -16,6 +17,7 @@ export function City() {
       <ParkedCars />
       <FreightCrossings />
       <RailStations />
+      <Plaza />
       <Streetlights />
       <TrafficSignals />
     </group>

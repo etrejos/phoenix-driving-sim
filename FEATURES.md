@@ -23,6 +23,7 @@ Lightweight inventory of what's in the sim. Two views: what a player sees, and w
 - **First Friday mode** (F) — the Roosevelt Row art walk: crowds spill onto the corridor sidewalks, strolling slow and stopping to look at the murals
 - **Warehouse district** — south of Jackson: low-rise corrugated warehouses with loading-dock aprons, box freight trucks in the traffic mix, and the Union Pacific rail spur with crossbuck crossings
 - **Midtown / Central Corridor** — Central Ave runs ~5 mi to Camelback Rd with mid-rise towers; light rail serves real Valley Metro stations (platforms + canopies) where trains dwell
+- **Heritage Square** — downtown extends east to 7th St: historic brick houses with gabled roofs, and an always-on museum plaza event with vendor tents and a wandering crowd
 
 ### Traffic & signals
 - **Ambient traffic** with lane changes, turn signals, car-following, rush-hour density waves

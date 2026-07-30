@@ -2,6 +2,7 @@ import rawDowntown from "../assets/city/downtown-core.json";
 import rawRoosevelt from "../assets/city/roosevelt-row.json";
 import rawWarehouse from "../assets/city/warehouse.json";
 import rawMidtown from "../assets/city/midtown.json";
+import rawHeritage from "../assets/city/heritage.json";
 
 export interface Vec2 {
   x: number;
@@ -327,6 +328,7 @@ const RAW: RawCity = mergeRaw([
   rawRoosevelt as unknown as RawCity,
   rawWarehouse as unknown as RawCity,
   rawMidtown as unknown as RawCity,
+  rawHeritage as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {
@@ -870,6 +872,17 @@ function clipToBounds(
   if (cur.length) runs.push(cur);
   return runs.filter((r) => r.length >= 2);
 }
+
+/** Heritage Square historic block (Rosson House & bungalows): ~5th-6th St
+ *  between Monroe and Washington. */
+export const HERITAGE_BLOCK = {
+  minX: 1080,
+  maxX: 1330,
+  minZ: -370,
+  maxZ: -40,
+};
+/** Museum plaza gathering point (Heritage & Science Park plaza). */
+export const HERITAGE_PLAZA = { x: 1200, z: -190 };
 
 export const CITY = buildModel();
 
