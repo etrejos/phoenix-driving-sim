@@ -9,8 +9,70 @@ import {
   type Obstacle,
 } from "./agent";
 import { playerState } from "../vehicle/PlayerCar";
+import { CITY, type Lane, type Vec2 } from "../world/cityModel";
 
 const BIKE_COUNT = 8;
+const CANAL_BIKE_COUNT = 4;
+
+/** Lateral-offset a polyline on the XZ plane (used for the canal trail). */
+function offsetPts(pts: Vec2[], off: number): Vec2[] {
+  return pts.map((p, i) => {
+    const q = pts[Math.min(i + 1, pts.length - 1)];
+    const r = pts[Math.max(i - 1, 0)];
+    const dx = q.x - r.x,
+      dz = q.z - r.z;
+    const len = Math.hypot(dx, dz) || 1;
+    return { x: p.x + (-dz / len) * off, z: p.z + (dx / len) * off };
+  });
+}
+
+interface CanalTrail {
+  fwd: Lane;
+  rev: Lane;
+}
+let canalTrailCache: CanalTrail[] | null = null;
+/** Pseudo-lanes along the Arizona Canal east bank (bidirectional shuttle). */
+function canalTrails(): CanalTrail[] {
+  if (canalTrailCache) return canalTrailCache;
+  canalTrailCache = [];
+  for (const c of CITY.canals) {
+    if (c.points.length < 20) continue; // long, rideable stretches only
+    const pts = offsetPts(c.points, 8);
+    if (pts.length < 8) continue;
+    const fwd: Lane = {
+      id: `canal:${c.id}:fwd`,
+      roadId: -c.id,
+      kind: "trail",
+      dir: 1,
+      laneIndex: 0,
+      points: pts,
+      speedLimit: 12,
+      events: [],
+      startNodeId: -c.id * 2 - 1,
+      endNodeId: -c.id * 2 - 2,
+      drivable: true,
+    };
+    const rev: Lane = {
+      ...fwd,
+      id: `canal:${c.id}:rev`,
+      dir: -1,
+      points: [...pts].reverse(),
+      startNodeId: fwd.endNodeId,
+      endNodeId: fwd.startNodeId,
+    };
+    canalTrailCache.push({ fwd, rev });
+  }
+  return canalTrailCache;
+}
+const trailMates = new Map<string, Lane>();
+function trailLane(): Lane {
+  const trails = canalTrails();
+  if (!trails.length) return randomLane();
+  const t = trails[Math.floor(Math.random() * trails.length)];
+  trailMates.set(t.fwd.id, t.rev);
+  trailMates.set(t.rev.id, t.fwd);
+  return t.fwd;
+}
 
 // debug handle
 const bikeDots: { x: number; z: number }[] = [];
@@ -77,6 +139,7 @@ function buildBike(jersey: string): THREE.Group {
 interface BikeEntity {
   agent: Agent;
   group: THREE.Group;
+  canal: boolean;
 }
 
 export function Cyclists() {
@@ -90,7 +153,20 @@ export function Cyclists() {
       );
       const group = buildBike(JERSEYS[i % JERSEYS.length]);
       group.position.copy(agent.pos);
-      arr.push({ agent, group });
+      arr.push({ agent, group, canal: false });
+    }
+    // canal-trail riders: shuttle up and down the Arizona Canal bank
+    for (let i = 0; i < CANAL_BIKE_COUNT; i++) {
+      const lane = trailLane();
+      const agent = spawnOnLane(
+        lane,
+        Math.random(),
+        0.34 + Math.random() * 0.1,
+      );
+      agent.router = (l) => trailMates.get(l.id) ?? null;
+      const group = buildBike(JERSEYS[(i + 3) % JERSEYS.length]);
+      group.position.copy(agent.pos);
+      arr.push({ agent, group, canal: true });
     }
     return arr;
   }, []);
@@ -120,7 +196,7 @@ export function Cyclists() {
       });
       if (!ok) {
         const fresh = spawnOnLane(
-          randomLane(),
+          c.canal ? trailLane() : randomLane(),
           Math.random(),
           c.agent.maxSpeedScale,
         );

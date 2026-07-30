@@ -23,6 +23,8 @@ const DISTRICTS = {
   'capitol': { south: 33.4420, west: -112.0995, north: 33.4550, east: -112.0789 },
   // Uptown: Camelback Rd (S, overlap) -> Bethany Home (N), 7th Ave -> 7th St
   'uptown': { south: 33.5015, west: -112.0820, north: 33.5270, east: -112.0590 },
+  // Arcadia: 7th St (W, overlap) -> 52nd St, Indian School -> Lincoln
+  'arcadia': { south: 33.4880, west: -112.0540, north: 33.5350, east: -111.9850 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
@@ -41,6 +43,7 @@ const QUERY = `
   way["highway"];
   way["building"];
   way["railway"~"^(light_rail|rail)$"];
+  way["waterway"="canal"];
   node["highway"="traffic_signals"];
   node["highway"="crossing"];
   node["railway"~"^(station|halt|tram_stop)$"];
@@ -146,6 +149,7 @@ function process(data) {
   const signals = [];
   const crossings = [];
   const stops = [];
+  const canals = [];
 
   for (const el of data.elements) {
     const tags = el.tags || {};
@@ -209,6 +213,8 @@ function process(data) {
       });
     } else if (tags.railway === 'light_rail' || tags.railway === 'rail') {
       rail.push({ id: el.id, points: pts, kind: tags.railway });
+    } else if (tags.waterway === 'canal') {
+      canals.push({ id: el.id, name: tags.name || null, points: pts });
     }
   }
 
@@ -217,7 +223,7 @@ function process(data) {
       origin: ORIGIN,
       bbox: BBOX,
       generatedAt: new Date().toISOString(),
-      counts: { roads: roads.length, buildings: buildings.length, signals: signals.length, crossings: crossings.length, rail: rail.length, stops: stops.length },
+      counts: { roads: roads.length, buildings: buildings.length, signals: signals.length, crossings: crossings.length, rail: rail.length, stops: stops.length, canals: canals.length },
     },
     roads,
     buildings,
@@ -225,6 +231,7 @@ function process(data) {
     crossings,
     rail,
     stops,
+    canals,
   };
 }
 

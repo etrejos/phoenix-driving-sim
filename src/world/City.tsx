@@ -7,6 +7,8 @@ import { RailStations } from "./RailStations";
 import { Plaza } from "./Plaza";
 import { Memorials } from "./Memorials";
 import { UptownPlaza } from "./UptownPlaza";
+import { Canals } from "./Canals";
+import { Citrus } from "./Citrus";
 import { SceneEnvironment } from "./Environment";
 
 export function City() {
@@ -22,6 +24,8 @@ export function City() {
       <Plaza />
       <Memorials />
       <UptownPlaza />
+      <Canals />
+      <Citrus />
       <Streetlights />
       <TrafficSignals />
     </group>

@@ -8,13 +8,14 @@
     "build": "vite build",
     "preview": "vite preview",
     "fetch-city": "node scripts/fetch-osm.mjs",
-    "fetch-city:all": "node scripts/fetch-osm.mjs downtown-core && node scripts/fetch-osm.mjs roosevelt-row && node scripts/fetch-osm.mjs warehouse && node scripts/fetch-osm.mjs midtown && node scripts/fetch-osm.mjs heritage && node scripts/fetch-osm.mjs capitol && node scripts/fetch-osm.mjs uptown",
+    "fetch-city:all": "node scripts/fetch-osm.mjs downtown-core && node scripts/fetch-osm.mjs roosevelt-row && node scripts/fetch-osm.mjs warehouse && node scripts/fetch-osm.mjs midtown && node scripts/fetch-osm.mjs heritage && node scripts/fetch-osm.mjs capitol && node scripts/fetch-osm.mjs uptown && node scripts/fetch-osm.mjs arcadia",
     "fetch-city:roosevelt": "node scripts/fetch-osm.mjs roosevelt-row",
     "fetch-city:warehouse": "node scripts/fetch-osm.mjs warehouse",
     "fetch-city:midtown": "node scripts/fetch-osm.mjs midtown",
     "fetch-city:heritage": "node scripts/fetch-osm.mjs heritage",
     "fetch-city:capitol": "node scripts/fetch-osm.mjs capitol",
-    "fetch-city:uptown": "node scripts/fetch-osm.mjs uptown"
+    "fetch-city:uptown": "node scripts/fetch-osm.mjs uptown",
+    "fetch-city:arcadia": "node scripts/fetch-osm.mjs arcadia"
   },
   "dependencies": {
     "@react-three/drei": "^9.114.0",

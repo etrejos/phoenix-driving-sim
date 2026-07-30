@@ -5,6 +5,7 @@ import rawMidtown from "../assets/city/midtown.json";
 import rawHeritage from "../assets/city/heritage.json";
 import rawCapitol from "../assets/city/capitol.json";
 import rawUptown from "../assets/city/uptown.json";
+import rawArcadia from "../assets/city/arcadia.json";
 
 export interface Vec2 {
   x: number;
@@ -125,6 +126,8 @@ export interface CityModel {
   rail: { id: number; points: Vec2[] }[];
   /** freight rail (Union Pacific spur through the warehouse district) */
   freightRail: { id: number; points: Vec2[] }[];
+  /** irrigation canals (Arizona Canal through Arcadia) */
+  canals: { id: number; name: string | null; points: Vec2[] }[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** nodeId -> lane indices that can be ENTERED from that node */
   lanesFromNode: Map<number, Lane[]>;
@@ -220,6 +223,12 @@ function axisOf(bearing: number): "NS" | "EW" {
   return b < 45 || b > 135 ? "NS" : "EW";
 }
 
+interface RawCanal {
+  id: number;
+  name: string | null;
+  points: [number, number][];
+}
+
 interface RawCity {
   roads: RoadRaw[];
   buildings: BuildingRaw[];
@@ -227,6 +236,7 @@ interface RawCity {
   crossings: SignalRaw[];
   rail: RailRaw[];
   stops?: StopRaw[];
+  canals?: RawCanal[];
 }
 
 /** Splice two truncated chains of the same OSM element (same id, cut at a
@@ -278,6 +288,7 @@ function mergeRaw(districts: RawCity[]): RawCity {
   const crossings = new Map<number, SignalRaw>();
   const rail = new Map<number, RailRaw>();
   const stops = new Map<number, StopRaw>();
+  const canals = new Map<number, RawCanal>();
   for (const d of districts) {
     for (const r of d.roads) {
       const prev = roads.get(r.id);
@@ -316,6 +327,21 @@ function mergeRaw(districts: RawCity[]): RawCity {
         kind: rl.kind ?? prev.kind,
       });
     }
+    for (const c of d.canals ?? []) {
+      const prev = canals.get(c.id);
+      if (!prev) {
+        canals.set(c.id, c);
+        continue;
+      }
+      const key = (p: [number, number]) => `${p[0]},${p[1]}`;
+      const s = stitch(
+        prev.points.map(key),
+        prev.points,
+        c.points.map(key),
+        c.points,
+      );
+      canals.set(c.id, { id: c.id, name: c.name ?? prev.name, points: s.pts });
+    }
   }
   return {
     roads: [...roads.values()],
@@ -324,6 +350,7 @@ function mergeRaw(districts: RawCity[]): RawCity {
     crossings: [...crossings.values()],
     rail: [...rail.values()],
     stops: [...stops.values()],
+    canals: [...canals.values()],
   };
 }
 
@@ -335,6 +362,7 @@ const RAW: RawCity = mergeRaw([
   rawHeritage as unknown as RawCity,
   rawCapitol as unknown as RawCity,
   rawUptown as unknown as RawCity,
+  rawArcadia as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {
@@ -849,6 +877,13 @@ function buildModel(): CityModel {
     clusters,
     junctions,
     stops: data.stops ?? [],
+    canals: (data.canals ?? [])
+      .filter((c) => c.points.length > 1)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        points: c.points.map(([x, z]) => v(x, z)),
+      })),
     parked,
     rail: data.rail
       .filter((rw) => !rw.kind || rw.kind === "light_rail")
