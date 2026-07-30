@@ -78,10 +78,11 @@ function sanitizeFootprint(fp: [number, number][]): [number, number][] | null {
 }
 
 /** Landmarks pulled out of the merged buckets for custom detailing. */
-type LandmarkKind = "chase" | "arena";
+type LandmarkKind = "chase" | "arena" | "capitol";
 const LANDMARKS: Record<string, LandmarkKind> = {
   "Chase Field": "chase",
   "Mortgage Matchup Center": "arena",
+  "Arizona State Capitol": "capitol",
 };
 
 interface Landmark {
@@ -620,10 +621,16 @@ export function Buildings() {
         d = lm.maxZ - lm.minZ;
       const h = lm.height;
 
+      const wallColor =
+        lm.kind === "chase"
+          ? "#b08968"
+          : lm.kind === "capitol"
+            ? "#d8c9a8" // sandstone
+            : "#cfd3d6";
       const wallMat = new THREE.MeshStandardMaterial({
-        color: lm.kind === "chase" ? "#b08968" : "#cfd3d6",
+        color: wallColor,
         roughness: 0.85,
-        metalness: lm.kind === "chase" ? 0.0 : 0.25,
+        metalness: lm.kind === "arena" ? 0.25 : 0.0,
         side: THREE.DoubleSide,
       });
       const wall = new THREE.ExtrudeGeometry(shape, {
@@ -669,6 +676,47 @@ export function Buildings() {
         archMesh.position.set(cx, h, cz);
         archMesh.castShadow = true;
         landmarkMeshes.push(archMesh);
+      } else if (lm.kind === "capitol") {
+        // copper dome on a drum, with a lantern on top
+        const copperMat = new THREE.MeshStandardMaterial({
+          color: "#b87333",
+          roughness: 0.42,
+          metalness: 0.65,
+        });
+        const stoneMat = new THREE.MeshStandardMaterial({
+          color: "#e2d9c0",
+          roughness: 0.85,
+        });
+        const drumR = Math.min(w, d) * 0.15;
+        const drum = new THREE.CylinderGeometry(drumR, drumR, 4.5, 18);
+        const drumMesh = new THREE.Mesh(drum, stoneMat);
+        drumMesh.position.set(cx, h + 2.2, cz);
+        drumMesh.castShadow = true;
+        landmarkMeshes.push(drumMesh);
+
+        const dome = new THREE.SphereGeometry(
+          drumR * 1.04,
+          24,
+          10,
+          0,
+          Math.PI * 2,
+          0,
+          Math.PI / 2,
+        );
+        dome.scale(1, 0.72, 1);
+        const domeMesh = new THREE.Mesh(dome, copperMat);
+        domeMesh.position.set(cx, h + 4.4, cz);
+        domeMesh.castShadow = true;
+        landmarkMeshes.push(domeMesh);
+
+        const lantern = new THREE.CylinderGeometry(1.5, 1.8, 3.0, 10);
+        const lanternMesh = new THREE.Mesh(lantern, stoneMat);
+        lanternMesh.position.set(cx, h + 4.4 + drumR * 0.72 + 1.4, cz);
+        landmarkMeshes.push(lanternMesh);
+        const tip = new THREE.ConeGeometry(1.1, 1.6, 10);
+        const tipMesh = new THREE.Mesh(tip, copperMat);
+        tipMesh.position.set(cx, h + 4.4 + drumR * 0.72 + 3.6, cz);
+        landmarkMeshes.push(tipMesh);
       } else {
         // arena: low white dome + Suns-purple band at the rim
         const r = Math.min(w, d) * 0.46;

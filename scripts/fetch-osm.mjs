@@ -19,6 +19,8 @@ const DISTRICTS = {
   'midtown': { south: 33.4628, west: -112.0789, north: 33.5035, east: -112.0635 },
   // Heritage Square & east downtown: 3rd St (W, overlap) -> 7th St (E)
   'heritage': { south: 33.4448, west: -112.0642, north: 33.4577, east: -112.0540 },
+  // Capitol District: 1st Ave (E, overlap) -> 19th Ave (W), Jackson -> Fillmore
+  'capitol': { south: 33.4420, west: -112.0995, north: 33.4550, east: -112.0789 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
