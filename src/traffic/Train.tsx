@@ -15,6 +15,8 @@ const STOP_SPACING = 300;
 interface Track {
   length: number;
   at: (s: number) => { x: number; z: number; heading: number };
+  /** arc positions of real station nodes on this track (sorted) */
+  stops: number[];
 }
 
 interface TrainState {
@@ -58,7 +60,49 @@ function buildTrack(points: Vec2[]): Track {
       heading: Math.atan2(b.x - a.x, b.z - a.z),
     };
   };
-  return { length, at };
+  // project real station nodes onto the track (nearest sample within 12 m)
+  const stops: number[] = [];
+  for (const st of CITY.stops) {
+    let bestS = 0,
+      bestD = 12;
+    for (let s = 0; s <= length; s += 12) {
+      const p = at(s);
+      const d = Math.hypot(p.x - st.x, p.z - st.z);
+      if (d < bestD) {
+        bestD = d;
+        bestS = s;
+      }
+    }
+    if (bestD < 12 && !stops.some((o) => Math.abs(o - bestS) < 50))
+      stops.push(bestS);
+  }
+  stops.sort((a, b) => a - b);
+  return { length, at, stops };
+}
+
+function trackEndS(track: Track, dir: 1 | -1): number {
+  const span = (CARS_PER_TRAIN - 1) * CAR_STEP;
+  return dir === 1 ? track.length - span - 2 : 2;
+}
+
+/** Next station stop ahead of `s` in travel direction, clamped to the line
+ *  end; falls back to fixed spacing on tracks without station data. */
+function nextStopOn(track: Track, s: number, dir: 1 | -1): number {
+  let n: number | undefined;
+  if (track.stops.length) {
+    n =
+      dir === 1
+        ? track.stops.find((o) => o > s + 1)
+        : [...track.stops].reverse().find((o) => o < s - 1);
+  }
+  if (n === undefined) {
+    n =
+      dir === 1
+        ? Math.ceil((s + 1) / STOP_SPACING) * STOP_SPACING
+        : Math.floor((s - 1) / STOP_SPACING) * STOP_SPACING;
+  }
+  const e = trackEndS(track, dir);
+  return dir === 1 ? Math.min(n, e) : Math.max(n, e);
 }
 
 function buildCar(
@@ -117,12 +161,13 @@ function buildCar(
 
 export function Train() {
   const trains = useMemo(() => {
-    // two longest rail polylines get a train each
+    // four longest rail polylines get a train each (Central Ave pair +
+    // the downtown Washington/Jefferson couplet)
     const lines = CITY.rail
       .map((r) => buildTrack(r.points))
       .filter((t) => t.length > 150)
       .sort((a, b) => b.length - a.length)
-      .slice(0, 2);
+      .slice(0, 4);
 
     const mats = {
       body: new THREE.MeshStandardMaterial({
@@ -146,15 +191,12 @@ export function Train() {
     };
 
     return lines.map((track, ti): TrainState => {
-      const s = track.length * (ti === 0 ? 0.25 : 0.7);
+      const s = track.length * (ti % 2 === 0 ? 0.25 : 0.7);
       const cars: THREE.Group[] = [];
       for (let i = 0; i < CARS_PER_TRAIN; i++)
         cars.push(buildCar(mats, i === 1));
-      const dir = (ti === 0 ? 1 : -1) as 1 | -1;
-      const firstStop =
-        dir === 1
-          ? Math.ceil(s / STOP_SPACING) * STOP_SPACING
-          : Math.floor(s / STOP_SPACING) * STOP_SPACING;
+      const dir = (ti % 2 === 0 ? 1 : -1) as 1 | -1;
+      const firstStop = nextStopOn(track, s, dir);
       return {
         track,
         s,
@@ -181,7 +223,7 @@ export function Train() {
         tr.dwellT -= dt;
         tr.speed = 0;
       } else {
-        const endS = tr.dir === 1 ? track.length - span - 2 : 2;
+        const endS = trackEndS(track, tr.dir);
         const distAhead = (tr.nextStop - tr.s) * tr.dir;
         const brakeDist = (tr.speed * tr.speed) / (2 * ACCEL) + 3;
 
@@ -192,8 +234,8 @@ export function Train() {
         }
         tr.s += tr.speed * tr.dir * dt;
 
-        if (distAhead <= 0.4 && tr.speed < 0.6) {
-          const atEnd = tr.dir === 1 ? tr.s >= endS - 1 : tr.s <= endS + 1;
+        if (distAhead <= 1.4 && tr.speed < 0.9) {
+          const atEnd = tr.nextStop === endS;
           tr.dwellT = atEnd ? DWELL * 1.6 : DWELL;
           if (atEnd) {
             // reverse: the trailing car becomes the new leading car
@@ -203,15 +245,8 @@ export function Train() {
               2,
               Math.min(track.length - 2, tr.s - span * oldDir),
             );
-            tr.nextStop =
-              tr.dir === 1
-                ? Math.ceil((tr.s + 1) / STOP_SPACING) * STOP_SPACING
-                : Math.floor((tr.s - 1) / STOP_SPACING) * STOP_SPACING;
-          } else {
-            tr.nextStop += STOP_SPACING * tr.dir;
-            if (tr.dir === 1) tr.nextStop = Math.min(tr.nextStop, endS);
-            else tr.nextStop = Math.max(tr.nextStop, endS);
           }
+          tr.nextStop = nextStopOn(track, tr.s, tr.dir);
         }
       }
 

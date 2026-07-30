@@ -15,6 +15,8 @@ const DISTRICTS = {
   'roosevelt-row': { south: 33.4565, west: -112.0789, north: 33.4642, east: -112.0635 },
   // Warehouse district: Grant St (S) -> Van Buren (N, overlap into core)
   'warehouse': { south: 33.4385, west: -112.0789, north: 33.4485, east: -112.0635 },
+  // Midtown / Central Corridor: McDowell (S, overlap) -> Camelback Rd (N)
+  'midtown': { south: 33.4628, west: -112.0789, north: 33.5035, east: -112.0635 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
@@ -35,6 +37,7 @@ const QUERY = `
   way["railway"~"^(light_rail|rail)$"];
   node["highway"="traffic_signals"];
   node["highway"="crossing"];
+  node["railway"~"^(station|halt|tram_stop)$"];
 );
 out body;
 >;
@@ -136,6 +139,7 @@ function process(data) {
   const rail = [];
   const signals = [];
   const crossings = [];
+  const stops = [];
 
   for (const el of data.elements) {
     const tags = el.tags || {};
@@ -147,6 +151,9 @@ function process(data) {
       } else if (tags.highway === 'crossing') {
         const [x, z] = toLocal(el.lat, el.lon);
         crossings.push({ id: el.id, x, z, signalized: tags['crossing:signals'] === 'yes' });
+      } else if (tags.railway === 'station' || tags.railway === 'halt' || tags.railway === 'tram_stop') {
+        const [x, z] = toLocal(el.lat, el.lon);
+        stops.push({ id: el.id, x, z, name: tags.name || null });
       }
       continue;
     }
@@ -204,13 +211,14 @@ function process(data) {
       origin: ORIGIN,
       bbox: BBOX,
       generatedAt: new Date().toISOString(),
-      counts: { roads: roads.length, buildings: buildings.length, signals: signals.length, crossings: crossings.length, rail: rail.length },
+      counts: { roads: roads.length, buildings: buildings.length, signals: signals.length, crossings: crossings.length, rail: rail.length, stops: stops.length },
     },
     roads,
     buildings,
     signals,
     crossings,
     rail,
+    stops,
   };
 }
 

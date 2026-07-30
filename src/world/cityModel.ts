@@ -1,6 +1,7 @@
 import rawDowntown from "../assets/city/downtown-core.json";
 import rawRoosevelt from "../assets/city/roosevelt-row.json";
 import rawWarehouse from "../assets/city/warehouse.json";
+import rawMidtown from "../assets/city/midtown.json";
 
 export interface Vec2 {
   x: number;
@@ -33,6 +34,12 @@ export interface SignalRaw {
   signalized?: boolean; // crossings only: OSM crossing:signals=yes
   x: number;
   z: number;
+}
+export interface StopRaw {
+  id: number;
+  x: number;
+  z: number;
+  name: string | null;
 }
 export interface RailRaw {
   id: number;
@@ -108,6 +115,8 @@ export interface CityModel {
   buildings: BuildingRaw[];
   clusters: SignalCluster[];
   junctions: Junction[];
+  /** light-rail stations (Valley Metro stop nodes) */
+  stops: { id: number; x: number; z: number; name: string | null }[];
   rail: { id: number; points: Vec2[] }[];
   /** freight rail (Union Pacific spur through the warehouse district) */
   freightRail: { id: number; points: Vec2[] }[];
@@ -212,6 +221,7 @@ interface RawCity {
   signals: SignalRaw[];
   crossings: SignalRaw[];
   rail: RailRaw[];
+  stops?: StopRaw[];
 }
 
 /** Splice two truncated chains of the same OSM element (same id, cut at a
@@ -262,6 +272,7 @@ function mergeRaw(districts: RawCity[]): RawCity {
   const signals = new Map<number, SignalRaw>();
   const crossings = new Map<number, SignalRaw>();
   const rail = new Map<number, RailRaw>();
+  const stops = new Map<number, StopRaw>();
   for (const d of districts) {
     for (const r of d.roads) {
       const prev = roads.get(r.id);
@@ -280,6 +291,7 @@ function mergeRaw(districts: RawCity[]): RawCity {
     for (const s of d.signals) if (!signals.has(s.id)) signals.set(s.id, s);
     for (const c of d.crossings)
       if (!crossings.has(c.id)) crossings.set(c.id, c);
+    for (const st of d.stops ?? []) if (!stops.has(st.id)) stops.set(st.id, st);
     for (const rl of d.rail) {
       const prev = rail.get(rl.id);
       if (!prev) {
@@ -306,6 +318,7 @@ function mergeRaw(districts: RawCity[]): RawCity {
     signals: [...signals.values()],
     crossings: [...crossings.values()],
     rail: [...rail.values()],
+    stops: [...stops.values()],
   };
 }
 
@@ -313,10 +326,29 @@ const RAW: RawCity = mergeRaw([
   rawDowntown as unknown as RawCity,
   rawRoosevelt as unknown as RawCity,
   rawWarehouse as unknown as RawCity,
+  rawMidtown as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {
   const data = RAW;
+
+  // Midtown Central Corridor: boost mid-rise towers along Central Ave
+  // (north of McDowell, |x| < 130) — OSM heights there are mostly absent.
+  for (const b of data.buildings) {
+    if (b.height >= 24) continue;
+    let cx = 0,
+      cz = 0;
+    for (const [x, z] of b.footprint) {
+      cx += x;
+      cz += z;
+    }
+    cx /= b.footprint.length;
+    cz /= b.footprint.length;
+    if (cz < -1250 && Math.abs(cx) < 130) {
+      const h = (Math.abs(Math.sin(b.id * 6.17)) * 10000) % 1;
+      if (h < 0.7) b.height = Math.round((24 + h * 45) * 10) / 10;
+    }
+  }
 
   const signalByNode = new Map<number, SignalRaw>(
     data.signals.map((s) => [s.id, s]),
@@ -787,6 +819,7 @@ function buildModel(): CityModel {
     buildings: data.buildings,
     clusters,
     junctions,
+    stops: data.stops ?? [],
     parked,
     rail: data.rail
       .filter((rw) => !rw.kind || rw.kind === "light_rail")
