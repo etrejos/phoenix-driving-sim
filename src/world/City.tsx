@@ -6,6 +6,7 @@ import { FreightCrossings } from "./FreightRail";
 import { RailStations } from "./RailStations";
 import { Plaza } from "./Plaza";
 import { Memorials } from "./Memorials";
+import { UptownPlaza } from "./UptownPlaza";
 import { SceneEnvironment } from "./Environment";
 
 export function City() {
@@ -20,6 +21,7 @@ export function City() {
       <RailStations />
       <Plaza />
       <Memorials />
+      <UptownPlaza />
       <Streetlights />
       <TrafficSignals />
     </group>

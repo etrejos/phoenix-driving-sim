@@ -4,6 +4,7 @@ import rawWarehouse from "../assets/city/warehouse.json";
 import rawMidtown from "../assets/city/midtown.json";
 import rawHeritage from "../assets/city/heritage.json";
 import rawCapitol from "../assets/city/capitol.json";
+import rawUptown from "../assets/city/uptown.json";
 
 export interface Vec2 {
   x: number;
@@ -333,6 +334,7 @@ const RAW: RawCity = mergeRaw([
   rawMidtown as unknown as RawCity,
   rawHeritage as unknown as RawCity,
   rawCapitol as unknown as RawCity,
+  rawUptown as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {

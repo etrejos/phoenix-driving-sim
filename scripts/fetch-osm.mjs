@@ -21,6 +21,8 @@ const DISTRICTS = {
   'heritage': { south: 33.4448, west: -112.0642, north: 33.4577, east: -112.0540 },
   // Capitol District: 1st Ave (E, overlap) -> 19th Ave (W), Jackson -> Fillmore
   'capitol': { south: 33.4420, west: -112.0995, north: 33.4550, east: -112.0789 },
+  // Uptown: Camelback Rd (S, overlap) -> Bethany Home (N), 7th Ave -> 7th St
+  'uptown': { south: 33.5015, west: -112.0820, north: 33.5270, east: -112.0590 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
