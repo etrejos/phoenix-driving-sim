@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY, type Vec2 } from "./cityModel";
+import { CITY, useCityVersion, type Vec2 } from "./cityModel";
 import { mergeGeometries } from "./geometry";
 import { dayNight } from "./dayNight";
 
@@ -38,9 +38,11 @@ function samplePolyline(pts: Vec2[], step: number) {
 /** Old Town Scottsdale nightlife: neon storefront signs + string lights
  *  over Main St. Glows only at night. */
 export function OldTownLights() {
+  const cv = useCityVersion();
   const groupRef = useRef<THREE.Group>(null);
 
   const meshes = useMemo(() => {
+    void cv;
     const neonByColor: THREE.BufferGeometry[][] = NEON.map(() => []);
     const bulbs: THREE.BufferGeometry[] = [];
     const wires: THREE.BufferGeometry[] = [];
@@ -130,7 +132,7 @@ export function OldTownLights() {
       );
     }
     return out;
-  }, []);
+  }, [cv]);
 
   useFrame(() => {
     const g = groupRef.current;

@@ -9,7 +9,7 @@ import {
   type Obstacle,
 } from "./agent";
 import { playerState } from "../vehicle/PlayerCar";
-import { CITY, type Lane, type Vec2 } from "../world/cityModel";
+import { CITY, getCityVersion, type Lane, type Vec2 } from "../world/cityModel";
 
 const BIKE_COUNT = 8;
 const CANAL_BIKE_COUNT = 4;
@@ -31,9 +31,12 @@ interface CanalTrail {
   rev: Lane;
 }
 let canalTrailCache: CanalTrail[] | null = null;
+let canalTrailV = -1;
 /** Pseudo-lanes along the Arizona Canal east bank (bidirectional shuttle). */
 function canalTrails(): CanalTrail[] {
-  if (canalTrailCache) return canalTrailCache;
+  if (canalTrailCache && canalTrailV === getCityVersion())
+    return canalTrailCache;
+  canalTrailV = getCityVersion();
   canalTrailCache = [];
   for (const c of CITY.canals) {
     if (c.points.length < 20) continue; // long, rideable stretches only

@@ -1,12 +1,14 @@
 import { useMemo } from "react";
 import * as THREE from "three";
-import { CITY } from "./cityModel";
+import { CITY, useCityVersion } from "./cityModel";
 import { mergeGeometries } from "./geometry";
 
 /** Valley Metro station platforms: concrete pad + canopy at each fetched
  *  station node, oriented along the nearest rail segment. */
 export function RailStations() {
+  const cv = useCityVersion();
   const meshes = useMemo(() => {
+    void cv;
     if (!CITY.stops.length || !CITY.rail.length) return [];
     const pads: THREE.BufferGeometry[] = [];
     const roofs: THREE.BufferGeometry[] = [];
@@ -89,7 +91,7 @@ export function RailStations() {
         ),
       );
     return out;
-  }, []);
+  }, [cv]);
 
   return (
     <group>

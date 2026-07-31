@@ -1,13 +1,13 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { spawnOnLane, updateAgent, type Agent, type Obstacle } from "./agent";
 import {
-  spawnOnLane,
-  updateAgent,
-  type Agent,
-  type Obstacle,
-} from "./agent";
-import { CITY, type Lane } from "../world/cityModel";
+  CITY,
+  getCityVersion,
+  useCityVersion,
+  type Lane,
+} from "../world/cityModel";
 import { playerState } from "../vehicle/PlayerCar";
 
 // Old Town Scottsdale core (around Main St & Scottsdale Rd)
@@ -16,19 +16,20 @@ const CART_COUNT = 7;
 const COLORS = ["#f2f2f2", "#d94f3d", "#3d7ad9", "#e8c33f", "#43a047"];
 
 let coreLanes: Lane[] | null = null;
+let coreLanesV = -1;
 function lanesInCore(): Lane[] {
-  if (coreLanes) return coreLanes;
+  if (coreLanes && coreLanesV === getCityVersion()) return coreLanes;
+  coreLanesV = getCityVersion();
   coreLanes = CITY.lanes.filter((l) => {
     if (!l.drivable || l.busOnly) return false;
     const p = l.points[0];
-    return (
-      p.x > CORE.x0 && p.x < CORE.x1 && p.z > CORE.z0 && p.z < CORE.z1
-    );
+    return p.x > CORE.x0 && p.x < CORE.x1 && p.z > CORE.z0 && p.z < CORE.z1;
   });
   return coreLanes;
 }
-function randomCoreLane(): Lane {
+function randomCoreLane(): Lane | null {
   const ls = lanesInCore();
+  if (!ls.length) return null;
   return ls[Math.floor(Math.random() * ls.length)];
 }
 
@@ -95,11 +96,19 @@ interface CartEntity {
 
 /** Golf carts puttering around the Old Town pedestrian district. */
 export function GolfCarts() {
+  const cv = useCityVersion();
+  const ref = useRef<CartEntity[]>([]);
+  // Spawn once Old Town lanes exist (the district streams in after mount);
+  // keep the same entities afterwards.
   const entities = useMemo<CartEntity[]>(() => {
+    void cv;
+    if (ref.current.length || !lanesInCore().length) return ref.current;
     const arr: CartEntity[] = [];
     for (let i = 0; i < CART_COUNT; i++) {
+      const lane = randomCoreLane();
+      if (!lane) break;
       const agent = spawnOnLane(
-        randomCoreLane(),
+        lane,
         Math.random(),
         0.5 + Math.random() * 0.25, // ~25 mph roads -> ~12-16 mph putter
       );
@@ -107,9 +116,9 @@ export function GolfCarts() {
       group.position.copy(agent.pos);
       arr.push({ agent, group });
     }
+    ref.current = arr;
     return arr;
-  }, []);
-  const ref = useRef(entities);
+  }, [cv]);
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.06);
@@ -134,11 +143,9 @@ export function GolfCarts() {
         turnRate: 3.4,
       });
       if (!ok || Math.random() < dt / 120) {
-        const fresh = spawnOnLane(
-          randomCoreLane(),
-          Math.random(),
-          c.agent.maxSpeedScale,
-        );
+        const lane = randomCoreLane();
+        if (!lane) return;
+        const fresh = spawnOnLane(lane, Math.random(), c.agent.maxSpeedScale);
         Object.assign(c.agent, fresh);
       }
       c.group.position.copy(c.agent.pos);

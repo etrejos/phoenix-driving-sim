@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import * as THREE from "three";
-import { CITY } from "./cityModel";
+import { CITY, useCityVersion } from "./cityModel";
 import { mergeGeometries } from "./geometry";
 
 // Arcadia citrus groves: orchard rows on big empty residential lots east
@@ -27,7 +27,9 @@ function nearRoad(cells: Set<string>, cell: number, x: number, z: number) {
 }
 
 export function Citrus() {
+  const cv = useCityVersion();
   const meshes = useMemo(() => {
+    void cv;
     const roadCells = buildRoadIndex(12);
     const trunks: THREE.BufferGeometry[] = [];
     const canopy: THREE.BufferGeometry[] = [];
@@ -97,7 +99,7 @@ export function Citrus() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).__citrus = { n, samples: samplePts };
     return out;
-  }, []);
+  }, [cv]);
 
   return (
     <group>

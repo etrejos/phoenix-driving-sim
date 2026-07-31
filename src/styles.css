@@ -166,6 +166,23 @@ canvas { display: block; }
 }
 .hud-title span { color: #ffb454; }
 
+.hud-loading {
+  position: absolute;
+  top: 44px;
+  left: 24px;
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #d8c9a8;
+  opacity: 0.75;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+  animation: hud-loading-pulse 1.4s ease-in-out infinite;
+}
+@keyframes hud-loading-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
+
 .hud-minimap {
   position: absolute;
   left: 24px;

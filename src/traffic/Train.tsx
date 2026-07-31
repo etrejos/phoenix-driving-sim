@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY, type Vec2 } from "../world/cityModel";
+import { CITY, useCityVersion, type Vec2 } from "../world/cityModel";
 import { trafficState } from "./registry";
 
 const CAR_LEN = 13.2; // car body length
@@ -160,7 +160,9 @@ function buildCar(
 }
 
 export function Train() {
+  const cv = useCityVersion();
   const trains = useMemo(() => {
+    void cv;
     // four longest rail polylines get a train each (Central Ave pair +
     // the downtown Washington/Jefferson couplet)
     const lines = CITY.rail
@@ -207,9 +209,10 @@ export function Train() {
         cars,
       };
     });
-  }, []);
+  }, [cv]);
 
   const ref = useRef(trains);
+  ref.current = trains;
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.06);

@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useSim } from "../state/store";
-import { CITY } from "../world/cityModel";
+import {
+  CITY,
+  cityVersion,
+  districtAt,
+  roadsNear,
+  useCityVersion,
+} from "../world/cityModel";
 import { playerState } from "../vehicle/PlayerCar";
 import { trafficState } from "../traffic/registry";
 import { dayNight, formatClock } from "../world/dayNight";
@@ -24,6 +30,8 @@ export function HUD() {
   const [replaying, setReplaying] = useState(false);
   const [street, setStreet] = useState<string | null>(null);
   const [cross, setCross] = useState<string | null>(null);
+  const [district, setDistrict] = useState("Downtown");
+  useCityVersion(); // re-render as districts stream in
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -40,6 +48,10 @@ export function HUD() {
       );
       setStreet((s) => (s === si.street ? s : si.street));
       setCross((c) => (c === si.cross ? c : si.cross));
+      setDistrict((d) => {
+        const nd = districtAt(playerState.pos.x, playerState.pos.z);
+        return d === nd ? d : nd;
+      });
     }, 500);
     return () => clearInterval(id);
   }, []);
@@ -51,43 +63,68 @@ export function HUD() {
     if (!ctx) return;
     const W = cv.width,
       H = cv.height;
-    const B = CITY.bounds;
-    const s = Math.min(W / (B.maxX - B.minX), H / (B.maxZ - B.minZ));
-    const ox = (W - (B.maxX - B.minX) * s) / 2;
-    const oz = (H - (B.maxZ - B.minZ) * s) / 2;
-    const px = (x: number) => (x - B.minX) * s + ox;
-    const pz = (z: number) => (z - B.minZ) * s + oz;
+    // Player-centered window: at whole-metro scale (~100 m/px) the arrow
+    // looked frozen, and stroking 35k ways every 120 ms was the main idle
+    // CPU cost. ~1.3 km range keeps movement visible and draws cheap.
+    const RANGE = 1300;
+    const R2 = (RANGE + 80) * (RANGE + 80);
 
     const draw = () => {
+      const cx = playerState.pos.x,
+        cz = playerState.pos.z;
+      const s = W / (RANGE * 2);
+      const px = (x: number) => (x - cx) * s + W / 2;
+      const pz = (z: number) => (z - cz) * s + H / 2;
       ctx.fillStyle = "rgba(14,11,9,0.88)";
       ctx.fillRect(0, 0, W, H);
-      for (const r of CITY.roads) {
+      ctx.lineJoin = "round";
+      for (const r of roadsNear(cx, cz, RANGE + 128)) {
         ctx.strokeStyle =
           r.kind === "primary" || r.kind === "secondary"
             ? "#9095a0"
             : "#585c64";
         ctx.lineWidth = Math.max(1, r.width * s * 0.55);
-        ctx.lineJoin = "round";
         ctx.beginPath();
-        r.points.forEach((p, i) =>
-          i === 0 ? ctx.moveTo(px(p.x), pz(p.z)) : ctx.lineTo(px(p.x), pz(p.z)),
-        );
+        let pen = false;
+        for (const p of r.points) {
+          const dx = p.x - cx,
+            dz = p.z - cz;
+          if (dx * dx + dz * dz > R2) {
+            pen = false;
+            continue;
+          }
+          if (!pen) {
+            ctx.moveTo(px(p.x), pz(p.z));
+            pen = true;
+          } else ctx.lineTo(px(p.x), pz(p.z));
+        }
         ctx.stroke();
       }
       for (const c of CITY.clusters) {
+        const dx = c.x - cx,
+          dz = c.z - cz;
+        if (dx * dx + dz * dz > R2) continue;
         ctx.fillStyle = "#f1c40f";
         ctx.fillRect(px(c.x) - 1.5, pz(c.z) - 1.5, 3, 3);
       }
       // traffic dots
       ctx.fillStyle = "#d7dbe0";
-      for (const c of trafficState.cars)
+      for (const c of trafficState.cars) {
+        const dx = c.x - cx,
+          dz = c.z - cz;
+        if (dx * dx + dz * dz > R2) continue;
         ctx.fillRect(px(c.x) - 1.2, pz(c.z) - 1.2, 2.4, 2.4);
+      }
       ctx.fillStyle = "#19b5b8";
-      for (const t of trafficState.trains)
+      for (const t of trafficState.trains) {
+        const dx = t.x - cx,
+          dz = t.z - cz;
+        if (dx * dx + dz * dz > R2) continue;
         ctx.fillRect(px(t.x) - 2, pz(t.z) - 2, 4, 4);
-      // player arrow
+      }
+      // player arrow (map center)
       ctx.save();
-      ctx.translate(px(playerState.pos.x), pz(playerState.pos.z));
+      ctx.translate(W / 2, H / 2);
       ctx.rotate(Math.PI - playerState.heading);
       ctx.fillStyle = "#ff453a";
       ctx.beginPath();
@@ -107,8 +144,13 @@ export function HUD() {
   return (
     <div className="hud">
       <div className="hud-title">
-        Phoenix <span>Downtown</span>
+        Phoenix <span>{district}</span>
       </div>
+      {!cityVersion.done && (
+        <div className="hud-loading">
+          loading districts {cityVersion.loaded.size}/{cityVersion.total}
+        </div>
+      )}
       <canvas
         ref={canvasRef}
         width={176}

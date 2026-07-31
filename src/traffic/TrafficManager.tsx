@@ -10,12 +10,13 @@ import {
   type Obstacle,
 } from "./agent";
 import { trafficState } from "./registry";
-import { CITY, type Lane } from "../world/cityModel";
+import { CITY, getCityVersion, type Lane } from "../world/cityModel";
 import { emergencyUnits } from "./Emergency";
 import { playerState } from "../vehicle/PlayerCar";
 import { dayNight } from "../world/dayNight";
 
 const CAR_COUNT = 40;
+const COMMUTER_COUNT = 8;
 const CAR_COLORS = [
   "#e8e8e8",
   "#c0c5c9",
@@ -36,47 +37,66 @@ interface CarEntity {
   active: boolean;
   truck: boolean;
   bus: boolean;
+  /** ambient freeway commuter: lives on motorway/trunk lanes */
+  freeway: boolean;
 }
 
 /** Box-truck fleet colors (delivery/freight). */
 const TRUCK_COLORS = ["#e8e8e8", "#b8a888", "#8c1f28", "#1f3f8c", "#c0c5c9"];
 
+// Lane pools are rebuilt whenever a new district streams in (cityVersion).
+let laneCacheV = -1;
 let warehouseLaneCache: Lane[] | null = null;
+let busLaneCache: Lane[] | null = null;
+let carLaneCache: Lane[] | null = null;
+let freewayLaneCache: Lane[] | null = null;
+function refreshLaneCaches() {
+  if (laneCacheV === getCityVersion()) return;
+  laneCacheV = getCityVersion();
+  warehouseLaneCache = CITY.lanes.filter(
+    (l) => l.drivable && l.points.length > 8 && l.points.some((p) => p.z > 430),
+  );
+  busLaneCache = CITY.lanes.filter(
+    (l) => l.drivable && l.busOnly && l.points.length > 8,
+  );
+  carLaneCache = CITY.lanes.filter(
+    (l) => l.drivable && !l.busOnly && l.points.length > 8,
+  );
+  freewayLaneCache = CITY.lanes.filter(
+    (l) =>
+      l.drivable &&
+      !l.busOnly &&
+      (l.kind === "motorway" || l.kind === "trunk") &&
+      l.points.length > 8,
+  );
+}
 /** Drivable lanes touching the warehouse district (z > 430). */
 function warehouseLanes() {
-  if (!warehouseLaneCache) {
-    warehouseLaneCache = CITY.lanes.filter(
-      (l) =>
-        l.drivable && l.points.length > 8 && l.points.some((p) => p.z > 430),
-    );
-  }
-  return warehouseLaneCache.length ? warehouseLaneCache : null;
+  refreshLaneCaches();
+  return warehouseLaneCache!.length ? warehouseLaneCache : null;
 }
-let busLaneCache: Lane[] | null = null;
 /** Bus-only lanes (Midtown Central Ave curb lanes). */
 function busLanes() {
-  if (!busLaneCache) {
-    busLaneCache = CITY.lanes.filter(
-      (l) => l.drivable && l.busOnly && l.points.length > 8,
-    );
-  }
-  return busLaneCache.length ? busLaneCache : null;
+  refreshLaneCaches();
+  return busLaneCache!.length ? busLaneCache : null;
 }
-let carLaneCache: Lane[] | null = null;
 /** Regular traffic lanes (bus-only lanes excluded). */
 function carLanes(): Lane[] {
-  if (!carLaneCache) {
-    carLaneCache = CITY.lanes.filter(
-      (l) => l.drivable && !l.busOnly && l.points.length > 8,
-    );
-  }
-  return carLaneCache;
+  refreshLaneCaches();
+  return carLaneCache!;
 }
-function laneFor(truck: boolean, bus = false): Lane {
+/** Freeway lanes (motorway/trunk) for ambient commuters. */
+function freewayLanes(): Lane[] | null {
+  refreshLaneCaches();
+  return freewayLaneCache!.length ? freewayLaneCache : null;
+}
+function laneFor(truck: boolean, bus = false, freeway = false): Lane {
   if (bus) {
     const bl = busLanes();
     if (bl) return bl[Math.floor(Math.random() * bl.length)];
   }
+  const fl = freeway ? freewayLanes() : null;
+  if (fl) return fl[Math.floor(Math.random() * fl.length)];
   const wl = truck ? warehouseLanes() : null;
   if (wl) return wl[Math.floor(Math.random() * wl.length)];
   const cl = carLanes();
@@ -380,6 +400,7 @@ export function TrafficManager() {
           active: true,
           truck,
           bus: false,
+          freeway: false,
         });
         continue;
       }
@@ -392,6 +413,7 @@ export function TrafficManager() {
         active: true,
         truck,
         bus: false,
+        freeway: false,
       });
     }
     // Valley Metro buses: restricted to the Midtown Central Ave bus lanes
@@ -419,6 +441,36 @@ export function TrafficManager() {
         active: true,
         truck: false,
         bus: true,
+        freeway: false,
+      });
+    }
+    // Ambient freeway commuters: seat on motorway lanes once the freeways
+    // district streams in (inactive + hidden until then).
+    for (let f = 0; f < COMMUTER_COUNT; f++) {
+      const agent = spawnOnLane(randomLane());
+      const blinkL = new THREE.MeshStandardMaterial({
+        color: "#3a2a10",
+        emissive: "#ffb020",
+        emissiveIntensity: 0,
+      });
+      const blinkR = blinkL.clone();
+      const group = buildCarGroup(
+        CAR_COLORS[(f + 2) % CAR_COLORS.length],
+        geos,
+        wheelMat,
+        { blinkL, blinkR },
+      );
+      group.visible = false;
+      agent.laneFilter = (l) => !!l.busOnly;
+      arr.push({
+        agent,
+        group,
+        blinkL,
+        blinkR,
+        active: false,
+        truck: false,
+        bus: false,
+        freeway: true,
       });
     }
     cars.current = arr;
@@ -444,17 +496,20 @@ export function TrafficManager() {
         c.active = false;
         c.group.visible = false;
       } else if (i < targetActive && !c.active) {
+        // commuters wait for the freeways district to stream in
+        if (c.freeway && !freewayLanes()) return;
         if (dP > 90) {
           let tries = 8;
           do {
             Object.assign(
               c.agent,
               spawnOnLane(
-                laneFor(c.truck, c.bus),
+                laneFor(c.truck, c.bus, c.freeway),
                 Math.random(),
                 c.agent.maxSpeedScale,
               ),
             );
+            tries--;
           } while (
             --tries > 0 &&
             Math.hypot(
@@ -512,7 +567,7 @@ export function TrafficManager() {
       });
       if (!ok) {
         const fresh = spawnOnLane(
-          laneFor(c.truck, c.bus),
+          laneFor(c.truck, c.bus, c.freeway),
           Math.random(),
           c.agent.maxSpeedScale,
         );

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import * as THREE from "three";
-import { CITY, type Vec2 } from "./cityModel";
+import { CITY, useCityVersion, type Vec2 } from "./cityModel";
 import { mergeGeometries } from "./geometry";
 
 /** Intersection point of segments ab and cd, or null. */
@@ -41,8 +41,10 @@ function findCrossings(): Crossing[] {
         for (let j = 0; j < road.points.length - 1 && !hit; j++) {
           const c = road.points[j],
             d = road.points[j + 1];
-          if (Math.max(c.x, d.x) < rMinX || Math.min(c.x, d.x) > rMaxX) continue;
-          if (Math.max(c.z, d.z) < rMinZ || Math.min(c.z, d.z) > rMaxZ) continue;
+          if (Math.max(c.x, d.x) < rMinX || Math.min(c.x, d.x) > rMaxX)
+            continue;
+          if (Math.max(c.z, d.z) < rMinZ || Math.min(c.z, d.z) > rMaxZ)
+            continue;
           const p = segX(a, b, c, d);
           if (!p) continue;
           const ang = Math.atan2(d.x - c.x, d.z - c.z);
@@ -63,7 +65,9 @@ function findCrossings(): Crossing[] {
 /** Crossbuck posts (white X on a post) on both sides of the road at each
  *  freight-rail crossing. */
 export function FreightCrossings() {
+  const cv = useCityVersion();
   const mesh = useMemo(() => {
+    void cv;
     const crossings = findCrossings();
     if (!crossings.length) return null;
     const geos: THREE.BufferGeometry[] = [];
@@ -97,7 +101,7 @@ export function FreightCrossings() {
     );
     m.castShadow = true;
     return m;
-  }, []);
+  }, [cv]);
 
   if (!mesh) return null;
   return <primitive object={mesh} />;

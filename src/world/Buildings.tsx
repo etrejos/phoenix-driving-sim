@@ -1,6 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import * as THREE from "three";
-import { CITY, HERITAGE_BLOCK, type BuildingRaw } from "./cityModel";
+import {
+  CITY,
+  HERITAGE_BLOCK,
+  useCityVersion,
+  type BuildingRaw,
+} from "./cityModel";
 import { mergeGeometries } from "./geometry";
 
 // Phoenix palette: sand stucco, warm beige, brick, modern gray, downtown glass
@@ -504,25 +509,34 @@ function bucketFor(b: BuildingRaw): number {
   return [0, 0, 1, 2, 3][Math.floor(h * 5)]; // residential-ish mix, stucco-weighted
 }
 
+interface DistrictGroup {
+  sig: string;
+  bucketMeshes: THREE.Mesh[];
+  roofMesh: THREE.Mesh | null;
+  gableMesh: THREE.Mesh | null;
+}
+
 export function Buildings() {
+  const cv = useCityVersion();
+  const groupCache = useRef(new Map<string, DistrictGroup>());
   const {
     bucketMeshes,
-    roofMesh,
-    gableMesh,
+    roofMeshes,
+    gableMeshes,
     landmarkMeshes,
     muralMeshes,
     dockMeshes,
   } = useMemo(() => {
-    const perBucket: THREE.BufferGeometry[][] = BUCKETS.map(() => []);
-    const roofs: THREE.BufferGeometry[] = [];
-    const gables: THREE.BufferGeometry[] = [];
-
+    // Landmarks are pulled out globally (few); the rest is extruded per
+    // district into cached bucket/roof/gable groups so streaming arrivals
+    // only rebuild the incoming district's meshes.
     const landmarks: Landmark[] = [];
+    const byDistrict = new Map<string, typeof CITY.buildings>();
     for (const b of CITY.buildings) {
-      const fp = sanitizeFootprint(b.footprint);
-      if (!fp) continue;
       const kind = b.name ? landmarkKindFor(b.name) : undefined;
       if (kind) {
+        const fp = sanitizeFootprint(b.footprint);
+        if (!fp) continue;
         let minX = Infinity,
           maxX = -Infinity,
           minZ = Infinity,
@@ -555,99 +569,143 @@ export function Buildings() {
         });
         continue;
       }
-      const shape = new THREE.Shape();
-      fp.forEach(([x, z], i) => {
-        if (i === 0) shape.moveTo(x, -z);
-        else shape.lineTo(x, -z);
-      });
-      shape.closePath();
-
-      const wall = new THREE.ExtrudeGeometry(shape, {
-        depth: b.height,
-        bevelEnabled: false,
-      });
-      wall.rotateX(-Math.PI / 2);
-      wall.computeVertexNormals();
-      const bucket = bucketFor(b);
-      perBucket[bucket].push(wall);
-
-      if (bucket === 7) {
-        // historic house: gabled shingle roof instead of a flat slab
-        let minX = Infinity,
-          maxX = -Infinity,
-          minZ = Infinity,
-          maxZ = -Infinity;
-        for (const [x, z] of fp) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (z < minZ) minZ = z;
-          if (z > maxZ) maxZ = z;
-        }
-        gables.push(
-          gableGeometry(
-            (minX + maxX) / 2,
-            (minZ + maxZ) / 2,
-            maxX - minX,
-            maxZ - minZ,
-            b.height,
-            maxX - minX >= maxZ - minZ,
-          ),
-        );
-      } else {
-        const roof = new THREE.ShapeGeometry(shape);
-        roof.rotateX(-Math.PI / 2);
-        roof.translate(0, b.height + 0.02, 0);
-        roofs.push(roof);
-      }
+      const d = b.district ?? "downtown-core";
+      const arr = byDistrict.get(d) ?? [];
+      arr.push(b);
+      byDistrict.set(d, arr);
     }
 
-    (window as unknown as Record<string, unknown>).__landmarks = landmarks.map(
-      (l) => ({
-        kind: l.kind,
-        h: l.height,
-        cx: Math.round((l.minX + l.maxX) / 2),
-        cz: Math.round((l.minZ + l.maxZ) / 2),
-      }),
-    );
+    const cache = groupCache.current;
+    for (const [d, buildings] of byDistrict) {
+      let pts = 0,
+        hsum = 0;
+      for (const b of buildings) {
+        pts += b.footprint.length;
+        hsum += b.height;
+      }
+      const sig = `${buildings.length}:${pts}:${Math.round(hsum)}`;
+      const prev = cache.get(d);
+      if (prev && prev.sig === sig) continue;
+      if (prev) {
+        for (const m of prev.bucketMeshes) {
+          m.geometry.dispose();
+          (m.material as THREE.Material).dispose();
+        }
+        prev.roofMesh?.geometry.dispose();
+        prev.gableMesh?.geometry.dispose();
+      }
 
-    const bucketMeshes: THREE.Mesh[] = [];
-    perBucket.forEach((geos, i) => {
-      if (!geos.length) return;
-      const merged = mergeGeometriesNonIndexed(geos);
-      const mat = new THREE.MeshStandardMaterial({
-        color: BUCKETS[i].color,
-        roughness: BUCKETS[i].roughness,
-        metalness: BUCKETS[i].metalness,
-        side: THREE.DoubleSide,
+      const perBucket: THREE.BufferGeometry[][] = BUCKETS.map(() => []);
+      const roofs: THREE.BufferGeometry[] = [];
+      const gables: THREE.BufferGeometry[] = [];
+      for (const b of buildings) {
+        const fp = sanitizeFootprint(b.footprint);
+        if (!fp) continue;
+        const shape = new THREE.Shape();
+        fp.forEach(([x, z], i) => {
+          if (i === 0) shape.moveTo(x, -z);
+          else shape.lineTo(x, -z);
+        });
+        shape.closePath();
+
+        const wall = new THREE.ExtrudeGeometry(shape, {
+          depth: b.height,
+          bevelEnabled: false,
+        });
+        wall.rotateX(-Math.PI / 2);
+        wall.computeVertexNormals();
+        const bucket = bucketFor(b);
+        perBucket[bucket].push(wall);
+
+        if (bucket === 7) {
+          // historic house: gabled shingle roof instead of a flat slab
+          let minX = Infinity,
+            maxX = -Infinity,
+            minZ = Infinity,
+            maxZ = -Infinity;
+          for (const [x, z] of fp) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
+          }
+          gables.push(
+            gableGeometry(
+              (minX + maxX) / 2,
+              (minZ + maxZ) / 2,
+              maxX - minX,
+              maxZ - minZ,
+              b.height,
+              maxX - minX >= maxZ - minZ,
+            ),
+          );
+        } else {
+          const roof = new THREE.ShapeGeometry(shape);
+          roof.rotateX(-Math.PI / 2);
+          roof.translate(0, b.height + 0.02, 0);
+          roofs.push(roof);
+        }
+      }
+
+      const bucketMeshes: THREE.Mesh[] = [];
+      perBucket.forEach((geos, i) => {
+        if (!geos.length) return;
+        const merged = mergeGeometriesNonIndexed(geos);
+        const mat = new THREE.MeshStandardMaterial({
+          color: BUCKETS[i].color,
+          roughness: BUCKETS[i].roughness,
+          metalness: BUCKETS[i].metalness,
+          side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.Mesh(merged, mat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        bucketMeshes.push(mesh);
       });
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      bucketMeshes.push(mesh);
-    });
 
-    const roofMesh = new THREE.Mesh(
-      mergeGeometries(roofs),
-      new THREE.MeshStandardMaterial({
-        color: ROOF_COLOR,
-        roughness: 0.95,
-        side: THREE.DoubleSide,
-      }),
-    );
-    roofMesh.receiveShadow = true;
-
-    // Heritage Square gabled roofs (dark shingles)
-    let gableMesh: THREE.Mesh | null = null;
-    if (gables.length) {
-      gableMesh = new THREE.Mesh(
-        mergeGeometriesNonIndexed(gables),
+      const roofMesh = new THREE.Mesh(
+        mergeGeometries(roofs),
         new THREE.MeshStandardMaterial({
-          color: "#4a3a34",
-          roughness: 0.9,
+          color: ROOF_COLOR,
+          roughness: 0.95,
           side: THREE.DoubleSide,
         }),
       );
-      gableMesh.castShadow = true;
+      roofMesh.receiveShadow = true;
+
+      // Heritage Square gabled roofs (dark shingles)
+      let gableMesh: THREE.Mesh | null = null;
+      if (gables.length) {
+        gableMesh = new THREE.Mesh(
+          mergeGeometriesNonIndexed(gables),
+          new THREE.MeshStandardMaterial({
+            color: "#4a3a34",
+            roughness: 0.9,
+            side: THREE.DoubleSide,
+          }),
+        );
+        gableMesh.castShadow = true;
+      }
+      cache.set(d, { sig, bucketMeshes, roofMesh, gableMesh });
+    }
+    for (const [d, g] of cache) {
+      if (!byDistrict.has(d)) {
+        for (const m of g.bucketMeshes) {
+          m.geometry.dispose();
+          (m.material as THREE.Material).dispose();
+        }
+        g.roofMesh?.geometry.dispose();
+        g.gableMesh?.geometry.dispose();
+        cache.delete(d);
+      }
+    }
+    const bucketMeshes: THREE.Mesh[] = [];
+    const roofMeshes: THREE.Mesh[] = [];
+    const gableMeshes: THREE.Mesh[] = [];
+    for (const g of cache.values()) {
+      bucketMeshes.push(...g.bucketMeshes);
+      if (g.roofMesh) roofMeshes.push(g.roofMesh);
+      if (g.gableMesh) gableMeshes.push(g.gableMesh);
     }
 
     // --- landmarks: custom walls, big recognizable roofs ---
@@ -909,13 +967,14 @@ export function Buildings() {
 
     return {
       bucketMeshes,
-      roofMesh,
-      gableMesh,
+      roofMeshes,
+      gableMeshes,
       landmarkMeshes,
       muralMeshes: buildMurals(),
       dockMeshes: buildDocks(),
     };
-  }, []);
+    // cv re-derives on district arrivals; bucket groups are cached by district
+  }, [cv]);
 
   return (
     <group>
@@ -931,8 +990,12 @@ export function Buildings() {
       {dockMeshes.map((m, i) => (
         <primitive key={`dk${i}`} object={m} />
       ))}
-      {gableMesh && <primitive object={gableMesh} />}
-      <primitive object={roofMesh} />
+      {gableMeshes.map((m, i) => (
+        <primitive key={`g${i}`} object={m} />
+      ))}
+      {roofMeshes.map((m, i) => (
+        <primitive key={`rf${i}`} object={m} />
+      ))}
     </group>
   );
 }

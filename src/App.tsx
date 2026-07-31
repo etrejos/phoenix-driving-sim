@@ -1,6 +1,8 @@
+import { useEffect } from "react";
 import { Canvas } from "@react-three/fiber";
 import { City } from "./world/City";
 import { Mountains } from "./world/Mountains";
+import { streamDistricts } from "./world/cityModel";
 import { DustStorm } from "./world/DustStorm";
 import { HeatHaze } from "./world/HeatHaze";
 import { ReplayGhost } from "./vehicle/ReplayGhost";
@@ -18,6 +20,9 @@ import { CityAudio } from "./audio/CityAudio";
 import { HUD } from "./ui/HUD";
 
 export default function App() {
+  useEffect(() => {
+    void streamDistricts();
+  }, []);
   return (
     <>
       <Canvas

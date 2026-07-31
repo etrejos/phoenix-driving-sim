@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import * as THREE from "three";
-import { CITY } from "./cityModel";
+import { CITY, useCityVersion } from "./cityModel";
 import { mergeGeometries } from "./geometry";
 
 /** Monotone-chain convex hull over {x,z} points. */
@@ -145,7 +145,9 @@ function gridGeometry(
 /** Tempe Town Lake (water rings from OSM) + Tempe Butte ("A" Mountain)
  *  north of the Mill Ave bridge. */
 export function TempeLake() {
+  const cv = useCityVersion();
   const { waterMesh, butteGroup } = useMemo(() => {
+    void cv;
     const fills: THREE.BufferGeometry[] = [];
     let lake: {
       name: string | null;
@@ -286,7 +288,7 @@ export function TempeLake() {
       };
     }
     return { waterMesh, butteGroup };
-  }, []);
+  }, [cv]);
 
   return (
     <group>

@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY, type Vec2 } from "../world/cityModel";
+import { CITY, useCityVersion, type Vec2 } from "../world/cityModel";
 
 const SPEED = 8; // m/s
 const DWELL = 9; // s at stops
@@ -127,6 +127,7 @@ interface CarState {
 }
 
 export function Streetcar() {
+  const cv = useCityVersion();
   const carsRef = useRef<THREE.Group[]>([]);
   const { track, stops, cum, cars, trams, path } = useMemo(() => {
     const path = buildPath();
@@ -174,7 +175,7 @@ export function Streetcar() {
       path: path.map((p) => ({ x: Math.round(p.x), z: Math.round(p.z) })),
     };
     return { track, stops, cum, cars, trams, path };
-  }, []);
+  }, [cv]);
 
   useFrame((_, dtRaw) => {
     const dt = Math.min(dtRaw, 0.1);

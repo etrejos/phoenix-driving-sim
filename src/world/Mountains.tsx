@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY } from "./cityModel";
+import { CITY, useCityVersion } from "./cityModel";
 
 /** A distant ridge silhouette: vertical triangle strip along an arc around the city. */
 function ridgeGeometry(
@@ -152,7 +152,9 @@ function camelbackGeometry(): THREE.BufferGeometry {
  * Camelback (north-east). Unlit hazy silhouettes softened by fog.
  */
 export function Mountains() {
+  const cv = useCityVersion();
   const ridges = useMemo<Ridge[]>(() => {
+    void cv;
     const cx = (CITY.bounds.minX + CITY.bounds.maxX) / 2;
     const cz = (CITY.bounds.minZ + CITY.bounds.maxZ) / 2;
     return [
@@ -211,7 +213,7 @@ export function Mountains() {
         crisp: true,
       },
     ];
-  }, []);
+  }, [cv]);
 
   return (
     <group>

@@ -1,4 +1,4 @@
-import { CITY } from "./cityModel";
+import { CITY, getCityVersion } from "./cityModel";
 
 export interface StreetInfo {
   /** named street the position is on (or nearest within range) */
@@ -14,9 +14,17 @@ interface NamedRoad {
   width: number;
 }
 
-const NAMED: NamedRoad[] = CITY.roads
-  .filter((r): r is typeof r & { name: string } => r.name !== null)
-  .map((r) => ({ name: r.name, points: r.points, width: r.width }));
+// Rebuilt as districts stream in (module would otherwise freeze downtown-only).
+let namedV = -1;
+let NAMED: NamedRoad[] = [];
+function namedRoads(): NamedRoad[] {
+  if (namedV === getCityVersion()) return NAMED;
+  namedV = getCityVersion();
+  NAMED = CITY.roads
+    .filter((r): r is typeof r & { name: string } => r.name !== null)
+    .map((r) => ({ name: r.name, points: r.points, width: r.width }));
+  return NAMED;
+}
 
 function segDist(
   x: number,
@@ -73,7 +81,7 @@ export function streetAt(x: number, z: number, heading = 0): StreetInfo {
   let streetScore = Infinity,
     streetD = 0,
     streetReach = 0;
-  for (const r of NAMED) {
+  for (const r of namedRoads()) {
     const { d, dirX, dirZ } = roadDist(x, z, r);
     const aligned = Math.abs(dirX * hx + dirZ * hz) > 0.7;
     const score = d + (aligned ? 0 : 3.5);
@@ -88,7 +96,7 @@ export function streetAt(x: number, z: number, heading = 0): StreetInfo {
 
   let cross: string | null = null;
   let crossD = Infinity;
-  for (const r of NAMED) {
+  for (const r of namedRoads()) {
     if (r.name === street) continue;
     const { d } = roadDist(x, z, r);
     if (d < crossD) {

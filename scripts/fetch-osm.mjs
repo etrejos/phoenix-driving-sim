@@ -29,6 +29,9 @@ const DISTRICTS = {
   'scottsdale': { south: 33.4820, west: -111.9850, north: 33.5180, east: -111.9050 },
   // Tempe / ASU: Priest Dr (W) -> Rural Rd (E), Broadway (S) -> Salt River / Town Lake (N)
   'tempe': { south: 33.4040, west: -111.9660, north: 33.4368, east: -111.9160 },
+  // Camelback Corridor: 7th St (W) -> 44th St (E), Highland (S) -> Lincoln (N).
+  // Esplanade & Biltmore area; overlaps arcadia heavily (merge dedups by id).
+  'camelback-corridor': { south: 33.5015, west: -112.0540, north: 33.5310, east: -111.9850 },
   // Phoenix Mountains Preserve: Lincoln / SRP canal (S, overlap uptown) ->
   // Sweetwater Ave (N), 32nd St (W) -> Tatum (E); Piestewa + Dreamy Draw trails
   'preserve': { south: 33.5260, west: -112.0500, north: 33.5750, east: -111.9950 },

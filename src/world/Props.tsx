@@ -1,7 +1,14 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY, sidewalksFor, type Vec2 } from "./cityModel";
+import {
+  CITY,
+  junctionNear,
+  roadsNear,
+  sidewalksFor,
+  useCityVersion,
+  type Vec2,
+} from "./cityModel";
 import { SIGNALS } from "../traffic/signals";
 import { mergeGeometries } from "./geometry";
 import { dayNight } from "./dayNight";
@@ -32,7 +39,9 @@ function palmCrownGeometry(): THREE.BufferGeometry {
 }
 
 export function Palms() {
+  const cv = useCityVersion();
   const { trunkMesh, crownMesh } = useMemo(() => {
+    void cv;
     const spots: { x: number; z: number; s: number; rot: number }[] = [];
     for (const road of CITY.roads) {
       if (noProps(road.kind)) continue;
@@ -48,10 +57,7 @@ export function Palms() {
             acc = 0;
             if (hash01(road.id * 31 + i) < 0.5) continue;
             const p = b;
-            const nearJunction = CITY.junctions.some(
-              (j) => Math.hypot(p.x - j.x, p.z - j.z) < j.radius + 5,
-            );
-            if (nearJunction) continue;
+            if (junctionNear(p.x, p.z, 5)) continue;
             spots.push({
               x: p.x,
               z: p.z,
@@ -101,7 +107,7 @@ export function Palms() {
     crownMesh.instanceMatrix.needsUpdate = true;
     trunkMesh.castShadow = true;
     return { trunkMesh, crownMesh };
-  }, []);
+  }, [cv]);
 
   return (
     <group>
@@ -137,7 +143,9 @@ function saguaroGeometry(): THREE.BufferGeometry {
 
 /** Saguaro forest along the dirt trails (South Mountain + the preserve). */
 export function Saguaros() {
+  const cv = useCityVersion();
   const mesh = useMemo(() => {
+    void cv;
     const spots: { x: number; z: number; s: number; rot: number }[] = [];
     for (const road of CITY.roads) {
       if (road.kind !== "path") continue;
@@ -184,7 +192,7 @@ export function Saguaros() {
     m.instanceMatrix.needsUpdate = true;
     m.castShadow = true;
     return m;
-  }, []);
+  }, [cv]);
 
   return <primitive object={mesh} />;
 }
@@ -220,7 +228,9 @@ function glowTexture(): THREE.Texture {
 }
 
 export function Streetlights() {
+  const cv = useCityVersion();
   const { mesh, glowMesh, poolMesh, headMat, poolMat } = useMemo(() => {
+    void cv;
     const spots: { x: number; z: number; rot: number }[] = [];
     for (const road of CITY.roads) {
       if (noProps(road.kind)) continue;
@@ -240,10 +250,7 @@ export function Streetlights() {
           const off = (road.width / 2 + 0.9) * side;
           const x = b.x - dz * off,
             z = b.z + dx * off;
-          const nearJunction = CITY.junctions.some(
-            (j) => Math.hypot(x - j.x, z - j.z) < j.radius + 3,
-          );
-          if (nearJunction) continue;
+          if (junctionNear(x, z, 3)) continue;
           // arm (+x local) should point back toward the road center
           const tx = dz * Math.sign(off),
             tz = -dx * Math.sign(off);
@@ -317,7 +324,7 @@ export function Streetlights() {
     glowMesh.instanceMatrix.needsUpdate = true;
     poolMesh.instanceMatrix.needsUpdate = true;
     return { mesh: m, glowMesh, poolMesh, headMat, poolMat };
-  }, []);
+  }, [cv]);
 
   useFrame(() => {
     const n = dayNight.night;
@@ -357,7 +364,9 @@ function mastGeometry(armLen: number): THREE.BufferGeometry {
 }
 
 export function TrafficSignals() {
+  const cv = useCityVersion();
   const { groups, heads } = useMemo(() => {
+    void cv;
     const groups: THREE.Group[] = [];
     const heads: SignalHeadRefs[] = [];
     const poleMat = new THREE.MeshStandardMaterial({
@@ -371,7 +380,7 @@ export function TrafficSignals() {
     });
 
     for (const c of CITY.clusters) {
-      const near = CITY.roads.filter((r) =>
+      const near = roadsNear(c.x, c.z, 34).filter((r) =>
         r.points.some((p) => Math.hypot(p.x - c.x, p.z - c.z) < 32),
       );
       const w = Math.max(9, ...near.map((r) => r.width));
@@ -464,7 +473,7 @@ export function TrafficSignals() {
       groups.push(g);
     }
     return { groups, heads };
-  }, []);
+  }, [cv]);
 
   useFrame(({ clock }) => {
     const blink = clock.elapsedTime % 1.06 < 0.53;

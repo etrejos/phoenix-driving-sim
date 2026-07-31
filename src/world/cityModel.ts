@@ -1,17 +1,24 @@
+import { useSyncExternalStore } from "react";
 import rawDowntown from "../assets/city/downtown-core.json";
-import rawRoosevelt from "../assets/city/roosevelt-row.json";
-import rawWarehouse from "../assets/city/warehouse.json";
-import rawMidtown from "../assets/city/midtown.json";
-import rawHeritage from "../assets/city/heritage.json";
-import rawCapitol from "../assets/city/capitol.json";
-import rawUptown from "../assets/city/uptown.json";
-import rawArcadia from "../assets/city/arcadia.json";
-import rawScottsdale from "../assets/city/scottsdale.json";
-import rawTempe from "../assets/city/tempe.json";
-import rawPreserve from "../assets/city/preserve.json";
-import rawSouthMountain from "../assets/city/south-mountain.json";
-import rawFreeways from "../assets/city/freeways.json";
-import rawSkyHarbor from "../assets/city/sky-harbor.json";
+
+/** Outlying districts stream in at runtime (per-district chunks). Load order
+ *  is roughly nearest-first from the downtown spawn. */
+const DISTRICT_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  "roosevelt-row": () => import("../assets/city/roosevelt-row.json"),
+  warehouse: () => import("../assets/city/warehouse.json"),
+  heritage: () => import("../assets/city/heritage.json"),
+  midtown: () => import("../assets/city/midtown.json"),
+  capitol: () => import("../assets/city/capitol.json"),
+  freeways: () => import("../assets/city/freeways.json"),
+  uptown: () => import("../assets/city/uptown.json"),
+  tempe: () => import("../assets/city/tempe.json"),
+  arcadia: () => import("../assets/city/arcadia.json"),
+  "camelback-corridor": () => import("../assets/city/camelback-corridor.json"),
+  "sky-harbor": () => import("../assets/city/sky-harbor.json"),
+  scottsdale: () => import("../assets/city/scottsdale.json"),
+  preserve: () => import("../assets/city/preserve.json"),
+  "south-mountain": () => import("../assets/city/south-mountain.json"),
+};
 
 export interface Vec2 {
   x: number;
@@ -31,6 +38,8 @@ export interface RoadRaw {
   maxspeed: number;
   nodeIds: number[];
   points: [number, number][];
+  /** first district that provided this way (provenance for cache bucketing) */
+  district?: string;
 }
 export interface BuildingRaw {
   id: number;
@@ -38,6 +47,8 @@ export interface BuildingRaw {
   type: string;
   height: number;
   footprint: [number, number][];
+  /** first district that provided this footprint */
+  district?: string;
 }
 export interface SignalRaw {
   id: number;
@@ -112,6 +123,8 @@ export interface Road {
   width: number;
   points: Vec2[];
   nodeIds: number[];
+  /** first district that provided this way */
+  district?: string;
 }
 
 export interface SignalCluster {
@@ -140,10 +153,21 @@ export interface ParkedCar {
   color: number; // palette index
 }
 
+export interface DistrictInfo {
+  name: string;
+  label: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export interface CityModel {
   roads: Road[];
   lanes: Lane[];
   buildings: BuildingRaw[];
+  /** loaded districts with display labels + local-space bounds */
+  districts: DistrictInfo[];
   clusters: SignalCluster[];
   junctions: Junction[];
   /** light-rail stations (Valley Metro stop nodes) */
@@ -321,7 +345,10 @@ interface RawCanal {
 }
 
 interface RawCity {
-  meta?: { district?: string };
+  meta?: {
+    district?: string;
+    bbox?: { south: number; west: number; north: number; east: number };
+  };
   roads: RoadRaw[];
   buildings: BuildingRaw[];
   signals: SignalRaw[];
@@ -392,11 +419,12 @@ function mergeRaw(districts: RawCity[]): RawCity {
   const aeroways = new Map<number, AerowayRaw>();
   const towers = new Map<number, TowerRaw>();
   for (const d of districts) {
-    const district = d.meta?.district;
+    // the original downtown fetch predates meta.district
+    const district = d.meta?.district ?? "downtown-core";
     for (const r of d.roads) {
       const prev = roads.get(r.id);
       if (!prev) {
-        roads.set(r.id, r);
+        roads.set(r.id, { ...r, district });
         continue;
       }
       const s = stitch(prev.nodeIds, prev.points, r.nodeIds, r.points);
@@ -404,8 +432,12 @@ function mergeRaw(districts: RawCity[]): RawCity {
     }
     for (const b of d.buildings) {
       const prev = buildings.get(b.id);
-      if (!prev || b.footprint.length > prev.footprint.length)
-        buildings.set(b.id, b);
+      if (!prev) {
+        buildings.set(b.id, { ...b, district });
+        continue;
+      }
+      if (b.footprint.length > prev.footprint.length)
+        buildings.set(b.id, { ...b, district: prev.district ?? district });
     }
     for (const s of d.signals) if (!signals.has(s.id)) signals.set(s.id, s);
     for (const c of d.crossings)
@@ -491,22 +523,43 @@ function mergeRaw(districts: RawCity[]): RawCity {
   };
 }
 
-const RAW: RawCity = mergeRaw([
-  rawDowntown as unknown as RawCity,
-  rawRoosevelt as unknown as RawCity,
-  rawWarehouse as unknown as RawCity,
-  rawMidtown as unknown as RawCity,
-  rawHeritage as unknown as RawCity,
-  rawCapitol as unknown as RawCity,
-  rawUptown as unknown as RawCity,
-  rawArcadia as unknown as RawCity,
-  rawScottsdale as unknown as RawCity,
-  rawTempe as unknown as RawCity,
-  rawPreserve as unknown as RawCity,
-  rawSouthMountain as unknown as RawCity,
-  rawFreeways as unknown as RawCity,
-  rawSkyHarbor as unknown as RawCity,
-]);
+/** Districts merged so far; rebuilt into the model as new ones stream in. */
+const rawDistricts: RawCity[] = [rawDowntown as unknown as RawCity];
+let RAW: RawCity = mergeRaw(rawDistricts);
+
+/** Slug -> HUD display name. */
+const DISTRICT_LABELS: Record<string, string> = {
+  "downtown-core": "Downtown",
+  "roosevelt-row": "Roosevelt Row",
+  warehouse: "Warehouse District",
+  midtown: "Midtown",
+  heritage: "Heritage Square",
+  capitol: "Capitol District",
+  freeways: "Phoenix",
+  uptown: "Uptown",
+  tempe: "Tempe",
+  arcadia: "Arcadia",
+  "camelback-corridor": "Camelback Corridor",
+  "sky-harbor": "Sky Harbor",
+  scottsdale: "Old Town Scottsdale",
+  preserve: "Phoenix Mountains Preserve",
+  "south-mountain": "South Mountain",
+};
+
+/** Label of the district containing (x,z), checking small districts first
+ *  so overlapping mega-bboxes (freeways) don't shadow everything. */
+export function districtAt(x: number, z: number): string {
+  const ds = [...CITY.districts].sort(
+    (a, b) =>
+      (a.maxX - a.minX) * (a.maxZ - a.minZ) -
+      (b.maxX - b.minX) * (b.maxZ - b.minZ),
+  );
+  for (const d of ds) {
+    if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ)
+      return d.label;
+  }
+  return "Phoenix";
+}
 
 function buildModel(): CityModel {
   const data = RAW;
@@ -662,6 +715,7 @@ function buildModel(): CityModel {
       width: roadWidth(r.kind, r.lanes, r.oneway),
       points: pts.map(([x, z]) => v(x, z)),
       nodeIds: nids,
+      district: r.district,
     };
     roads.push(road);
     for (const nid of nids) {
@@ -1038,10 +1092,28 @@ function buildModel(): CityModel {
   }
 
   const allStops = (data.stops ?? []) as StopWithDistrict[];
+  const M_PER_DEG_LAT = 111320;
+  const M_PER_DEG_LON = M_PER_DEG_LAT * Math.cos((33.4514 * Math.PI) / 180);
+  const districts: DistrictInfo[] = rawDistricts.flatMap((d) => {
+    const name = d.meta?.district ?? "downtown-core";
+    const bb = d.meta?.bbox;
+    if (!name || !bb) return [];
+    return [
+      {
+        name,
+        label: DISTRICT_LABELS[name] ?? name,
+        minX: (bb.west - -112.074) * M_PER_DEG_LON,
+        maxX: (bb.east - -112.074) * M_PER_DEG_LON,
+        minZ: -(bb.north - 33.4514) * M_PER_DEG_LAT,
+        maxZ: -(bb.south - 33.4514) * M_PER_DEG_LAT,
+      },
+    ];
+  });
   return {
     roads: roads.filter(Boolean),
     lanes,
     buildings: data.buildings,
+    districts,
     clusters,
     junctions,
     stops: allStops
@@ -1174,6 +1246,198 @@ export const CITY = buildModel();
 
 // debug/verification aid
 (window as unknown as { __city: typeof CITY }).__city = CITY;
+
+// ---------- runtime district streaming ----------
+// The shell ships with downtown-core only; outlying districts arrive via
+// dynamic imports, get merged, and the model is rebuilt IN PLACE so per-frame
+// readers (collision, signals, agents) see fresh data immediately. Memoized
+// renderers subscribe to cityVersion and re-derive; expensive ones key their
+// caches by district and only rebuild groups in `changed`.
+
+export const cityVersion = {
+  v: 0,
+  /** districts that arrived since the previous version */
+  changed: new Set<string>(["downtown-core"]),
+  /** districts fully merged so far */
+  loaded: new Set<string>(["downtown-core"]),
+  total: Object.keys(DISTRICT_LOADERS).length + 1,
+  done: false,
+};
+
+const cityListeners = new Set<() => void>();
+export function subscribeCity(cb: () => void): () => void {
+  cityListeners.add(cb);
+  return () => {
+    cityListeners.delete(cb);
+  };
+}
+export function getCityVersion(): number {
+  return cityVersion.v;
+}
+/** React hook: re-render (and re-memoize) when new districts merge in. */
+export function useCityVersion(): number {
+  return useSyncExternalStore(subscribeCity, getCityVersion);
+}
+
+// --- Spatial indexes (rebuilt lazily once per city version) ---
+// Cell maps keyed "cx,cz"; roads are bucketed by way-bbox (cheap, a few cells
+// per way), junctions by point. Used by minimap / crosswalk / prop placement
+// scans that would otherwise be O(clusters × roads) on every district merge.
+const GRID_CELL = 256;
+let roadGridV = -1;
+let roadGrid: Map<string, Road[]> | null = null;
+function ensureRoadGrid(): Map<string, Road[]> {
+  if (roadGrid && roadGridV === cityVersion.v) return roadGrid;
+  roadGridV = cityVersion.v;
+  roadGrid = new Map();
+  for (const r of CITY.roads) {
+    let minX = Infinity,
+      maxX = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity;
+    for (const p of r.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    const x0 = Math.floor(minX / GRID_CELL),
+      x1 = Math.floor(maxX / GRID_CELL);
+    const z0 = Math.floor(minZ / GRID_CELL),
+      z1 = Math.floor(maxZ / GRID_CELL);
+    for (let cx = x0; cx <= x1; cx++)
+      for (let cz = z0; cz <= z1; cz++) {
+        const k = `${cx},${cz}`;
+        const arr = roadGrid.get(k) ?? [];
+        arr.push(r);
+        roadGrid.set(k, arr);
+      }
+  }
+  return roadGrid;
+}
+/** Roads whose way-bbox intersects the circle (candidates; caller refines). */
+export function roadsNear(x: number, z: number, r: number): Road[] {
+  const grid = ensureRoadGrid();
+  const seen = new Set<number>();
+  const out: Road[] = [];
+  const x0 = Math.floor((x - r) / GRID_CELL),
+    x1 = Math.floor((x + r) / GRID_CELL);
+  const z0 = Math.floor((z - r) / GRID_CELL),
+    z1 = Math.floor((z + r) / GRID_CELL);
+  for (let cx = x0; cx <= x1; cx++)
+    for (let cz = z0; cz <= z1; cz++) {
+      const arr = grid.get(`${cx},${cz}`);
+      if (!arr) continue;
+      for (const road of arr) {
+        if (seen.has(road.id)) continue;
+        seen.add(road.id);
+        out.push(road);
+      }
+    }
+  return out;
+}
+
+let junctionGridV = -1;
+let junctionGrid: Map<string, Junction[]> | null = null;
+function ensureJunctionGrid(): Map<string, Junction[]> {
+  if (junctionGrid && junctionGridV === cityVersion.v) return junctionGrid;
+  junctionGridV = cityVersion.v;
+  junctionGrid = new Map();
+  for (const j of CITY.junctions) {
+    const k = `${Math.floor(j.x / GRID_CELL)},${Math.floor(j.z / GRID_CELL)}`;
+    const arr = junctionGrid.get(k) ?? [];
+    arr.push(j);
+    junctionGrid.set(k, arr);
+  }
+  return junctionGrid;
+}
+/** Nearest junction whose radius covers (x,z) padded by `pad`, or null. */
+export function junctionNear(
+  x: number,
+  z: number,
+  pad: number,
+): Junction | null {
+  const grid = ensureJunctionGrid();
+  // search the 3×3 cell block (junction radii are ≪ cell size)
+  const cx = Math.floor(x / GRID_CELL),
+    cz = Math.floor(z / GRID_CELL);
+  let best: Junction | null = null,
+    bd = Infinity;
+  for (let i = -1; i <= 1; i++)
+    for (let k = -1; k <= 1; k++) {
+      const arr = grid.get(`${cx + i},${cz + k}`);
+      if (!arr) continue;
+      for (const j of arr) {
+        const d = Math.hypot(x - j.x, z - j.z) - j.radius;
+        if (d < pad && d < bd) {
+          bd = d;
+          best = j;
+        }
+      }
+    }
+  return best;
+}
+
+/** Replace CITY's contents with a fresh model, keeping object identity. */
+function applyModel(m: CityModel) {
+  for (const k of Object.keys(m) as (keyof CityModel)[]) {
+    (CITY as unknown as Record<string, unknown>)[k] = m[k];
+  }
+}
+
+let streaming = false;
+/** Load remaining districts one at a time, nearest-first, merging each into
+ *  the live model. Safe to call once (subsequent calls are no-ops).
+ *  Model rebuilds + React notifications are batched (~2.5 s) so the scene
+ *  doesn't do 15 full geometry rebuild passes back-to-back. */
+export async function streamDistricts(): Promise<void> {
+  if (streaming) return;
+  streaming = true;
+  const pending = new Set<string>();
+  // mergeRaw + buildModel are O(total city size) — running them per district
+  // froze the main thread for seconds at a time (26 frames in 19 s). Batch:
+  // import each district as fast as it arrives, but only rebuild the model
+  // every ~2.5 s — each rebuild also triggers a React scene re-memoize that
+  // rebuilds global instanced layers, so cadence dominates perceived jank.
+  let lastRebuild = 0;
+  const rebuild = (force: boolean): boolean => {
+    const now = performance.now();
+    if (!force && now - lastRebuild < 2500) return false;
+    lastRebuild = now;
+    const t0 = performance.now();
+    RAW = mergeRaw(rawDistricts);
+    const t1 = performance.now();
+    applyModel(buildModel());
+    const t2 = performance.now();
+    for (const name of pending) cityVersion.loaded.add(name);
+    cityVersion.v++;
+    cityVersion.changed = new Set(pending);
+    pending.clear();
+    cityListeners.forEach((cb) => cb());
+    console.info(
+      `[city] rebuild: merge ${(t1 - t0).toFixed(0)}ms, build ${(t2 - t1).toFixed(0)}ms, ` +
+        `roads ${CITY.roads.length}, districts ${cityVersion.loaded.size}/${cityVersion.total}`,
+    );
+    return true;
+  };
+  for (const [name, load] of Object.entries(DISTRICT_LOADERS)) {
+    try {
+      const mod = await load();
+      rawDistricts.push(mod.default as RawCity);
+      pending.add(name);
+    } catch (e) {
+      console.warn(`district ${name} failed to load`, e);
+      continue;
+    }
+    // let the frame breathe before the next district; after a rebuild give
+    // React a real beat to render the new geometry before parsing resumes
+    const did = rebuild(false);
+    await new Promise((r) => setTimeout(r, did ? 50 : 0));
+  }
+  cityVersion.done = true;
+  rebuild(true);
+  cityVersion.changed = new Set();
+}
 
 /** Pick a continuation lane when arriving at `nodeId` from `fromLane`.
  *  `avoid` demotes matching lanes (used only when nothing else continues). */

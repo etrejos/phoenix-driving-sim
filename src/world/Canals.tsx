@@ -1,11 +1,13 @@
 import { useMemo } from "react";
 import * as THREE from "three";
-import { CITY } from "./cityModel";
+import { CITY, useCityVersion } from "./cityModel";
 import { ribbonGeometry, mergeGeometries } from "./geometry";
 
 /** Irrigation canals: dirt embankment ribbon + a slower-moving water ribbon. */
 export function Canals() {
+  const cv = useCityVersion();
   const meshes = useMemo(() => {
+    void cv;
     const bank: THREE.BufferGeometry[] = [];
     const water: THREE.BufferGeometry[] = [];
     for (const c of CITY.canals) {
@@ -35,7 +37,7 @@ export function Canals() {
       );
     }
     return out;
-  }, []);
+  }, [cv]);
 
   return (
     <group>

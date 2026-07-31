@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY, type Vec2 } from "./cityModel";
+import { CITY, useCityVersion, type Vec2 } from "./cityModel";
 import { ribbonGeometry, mergeGeometries } from "./geometry";
 
 const APRON = "#8f8f96";
@@ -202,7 +202,9 @@ interface PlaneFlight {
 }
 
 export function Airport() {
+  const cv = useCityVersion();
   const data = useMemo(() => {
+    void cv;
     const runways = CITY.aeroways.filter((a) => a.kind === "runway");
     const taxiways = CITY.aeroways.filter((a) => a.kind === "taxiway");
     const aprons = CITY.aeroways.filter((a) => a.kind === "apron" && a.closed);
@@ -426,7 +428,7 @@ export function Airport() {
       stations,
       flight,
     };
-  }, []);
+  }, [cv]);
 
   const parkedMesh = useMemo(() => {
     if (!data.parked.length) return null;

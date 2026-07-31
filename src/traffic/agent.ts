@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {
   CITY,
+  getCityVersion,
   nextLane,
   type Lane,
   type LaneEvent,
@@ -35,11 +36,29 @@ export interface Agent {
   laneFilter?: (lane: Lane) => boolean;
 }
 
+// Lane caches refresh as districts stream in (cityVersion bumps).
+let laneCachesV = -1;
 let drivableCache: Lane[] | null = null;
+let lanesByRoadDir: Map<string, Lane[]> | null = null;
+function refreshLaneCaches() {
+  if (laneCachesV === getCityVersion()) return;
+  laneCachesV = getCityVersion();
+  drivableCache = CITY.lanes.filter((l) => l.drivable && l.points.length > 8);
+  lanesByRoadDir = new Map();
+  for (const l of CITY.lanes) {
+    if (!l.drivable) continue;
+    const k = `${l.roadId}:${l.dir}`;
+    const arr = lanesByRoadDir.get(k) ?? [];
+    arr.push(l);
+    lanesByRoadDir.set(k, arr);
+  }
+  for (const arr of lanesByRoadDir.values())
+    arr.sort((x, y) => x.laneIndex - y.laneIndex);
+}
+
 export function drivableLanes(): Lane[] {
-  if (!drivableCache)
-    drivableCache = CITY.lanes.filter((l) => l.drivable && l.points.length > 8);
-  return drivableCache;
+  refreshLaneCaches();
+  return drivableCache!;
 }
 
 export function randomLane(): Lane {
@@ -85,21 +104,9 @@ export interface Obstacle {
 
 // --- lane changes ---
 
-let lanesByRoadDir: Map<string, Lane[]> | null = null;
 function laneGroup(lane: Lane): Lane[] {
-  if (!lanesByRoadDir) {
-    lanesByRoadDir = new Map();
-    for (const l of CITY.lanes) {
-      if (!l.drivable) continue;
-      const k = `${l.roadId}:${l.dir}`;
-      const arr = lanesByRoadDir.get(k) ?? [];
-      arr.push(l);
-      lanesByRoadDir.set(k, arr);
-    }
-    for (const arr of lanesByRoadDir.values())
-      arr.sort((x, y) => x.laneIndex - y.laneIndex);
-  }
-  return lanesByRoadDir.get(`${lane.roadId}:${lane.dir}`) ?? [];
+  refreshLaneCaches();
+  return lanesByRoadDir!.get(`${lane.roadId}:${lane.dir}`) ?? [];
 }
 
 /**

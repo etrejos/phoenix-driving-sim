@@ -1,6 +1,12 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import * as THREE from "three";
-import { CITY, type Vec2 } from "./cityModel";
+import {
+  CITY,
+  junctionNear,
+  roadsNear,
+  useCityVersion,
+  type Vec2,
+} from "./cityModel";
 import { ribbonGeometry, mergeGeometries, discGeometry } from "./geometry";
 
 const ASPHALT = "#50505a";
@@ -58,11 +64,22 @@ function dashesAlong(
   return out;
 }
 
+interface RibbonGroup {
+  sig: string;
+  road: THREE.BufferGeometry | null;
+  freeway: THREE.BufferGeometry | null;
+  path: THREE.BufferGeometry | null;
+}
+
 export function Roads() {
+  const cv = useCityVersion();
+  // Ribbons are the expensive merge: cache merged meshes per district and
+  // only rebuild groups whose road set changed (arrivals / boundary stitches).
+  const ribbonCache = useRef(new Map<string, RibbonGroup>());
   const {
-    roadGeo,
-    pathGeo,
-    freewayGeo,
+    roadGeos,
+    pathGeos,
+    freewayGeos,
     junctionGeo,
     railGeo,
     bikeGeo,
@@ -73,21 +90,54 @@ export function Roads() {
     gantries,
     crosswalkTransforms,
   } = useMemo(() => {
-    // Road ribbons (preserve trails get their own dirt mesh; freeways sit
-    // slightly proud of surface streets so crossings read as overpasses)
-    const roadGeos: THREE.BufferGeometry[] = [];
-    const pathGeos: THREE.BufferGeometry[] = [];
-    const freewayGeos: THREE.BufferGeometry[] = [];
+    const cache = ribbonCache.current;
+    const byDistrict = new Map<string, typeof CITY.roads>();
     for (const r of CITY.roads) {
-      if (r.kind === "path")
-        pathGeos.push(ribbonGeometry(r.points, r.width, 0.018));
-      else if (isFreeway(r.kind))
-        freewayGeos.push(ribbonGeometry(r.points, r.width, 0.05));
-      else roadGeos.push(ribbonGeometry(r.points, r.width, 0.02));
+      const d = r.district ?? "downtown-core";
+      const arr = byDistrict.get(d) ?? [];
+      arr.push(r);
+      byDistrict.set(d, arr);
     }
-    const roadGeo = mergeGeometries(roadGeos);
-    const pathGeo = pathGeos.length ? mergeGeometries(pathGeos) : null;
-    const freewayGeo = freewayGeos.length ? mergeGeometries(freewayGeos) : null;
+    for (const [d, roads] of byDistrict) {
+      let pts = 0;
+      for (const r of roads) pts += r.points.length;
+      const sig = `${roads.length}:${pts}`;
+      const prev = cache.get(d);
+      if (prev && prev.sig === sig) continue;
+      if (prev) {
+        prev.road?.dispose();
+        prev.freeway?.dispose();
+        prev.path?.dispose();
+      }
+      const roadGeos: THREE.BufferGeometry[] = [];
+      const pathGeos: THREE.BufferGeometry[] = [];
+      const freewayGeos: THREE.BufferGeometry[] = [];
+      for (const r of roads) {
+        if (r.kind === "path")
+          pathGeos.push(ribbonGeometry(r.points, r.width, 0.018));
+        else if (isFreeway(r.kind))
+          freewayGeos.push(ribbonGeometry(r.points, r.width, 0.05));
+        else roadGeos.push(ribbonGeometry(r.points, r.width, 0.02));
+      }
+      cache.set(d, {
+        sig,
+        road: roadGeos.length ? mergeGeometries(roadGeos) : null,
+        freeway: freewayGeos.length ? mergeGeometries(freewayGeos) : null,
+        path: pathGeos.length ? mergeGeometries(pathGeos) : null,
+      });
+    }
+    for (const [d, g] of cache) {
+      if (!byDistrict.has(d)) {
+        g.road?.dispose();
+        g.freeway?.dispose();
+        g.path?.dispose();
+        cache.delete(d);
+      }
+    }
+    const groups = [...cache.values()];
+    const roadGeos = groups.flatMap((g) => (g.road ? [g.road] : []));
+    const pathGeos = groups.flatMap((g) => (g.path ? [g.path] : []));
+    const freewayGeos = groups.flatMap((g) => (g.freeway ? [g.freeway] : []));
 
     // Junction discs (slightly lighter asphalt patches)
     const jGeos = CITY.junctions.map((j) =>
@@ -128,10 +178,7 @@ export function Roads() {
     const bikeGeo = bikeGeos.length ? mergeGeometries(bikeGeos) : null;
 
     // Center-line dashes on two-way roads (skip inside junctions)
-    const nearJunction = (p: Vec2) =>
-      CITY.junctions.some(
-        (j) => Math.hypot(p.x - j.x, p.z - j.z) < j.radius + 3,
-      );
+    const nearJunction = (p: Vec2) => junctionNear(p.x, p.z, 3) !== null;
     const dashTransforms: { x: number; z: number; angle: number }[] = [];
     for (const r of CITY.roads) {
       if (r.oneway !== 0 || r.kind === "service" || r.kind === "path") continue;
@@ -193,7 +240,7 @@ export function Roads() {
     const crosswalkTransforms: { x: number; z: number; angle: number }[] = [];
     for (const c of CITY.clusters) {
       // find roads near cluster to size the crosswalks
-      const near = CITY.roads.filter((r) =>
+      const near = roadsNear(c.x, c.z, 32).filter((r) =>
         r.points.some((p) => Math.hypot(p.x - c.x, p.z - c.z) < 30),
       );
       const w = Math.max(10, ...near.map((r) => r.width));
@@ -219,9 +266,9 @@ export function Roads() {
     }
 
     return {
-      roadGeo,
-      pathGeo,
-      freewayGeo,
+      roadGeos,
+      pathGeos,
+      freewayGeos,
       junctionGeo,
       railGeo,
       bikeGeo,
@@ -232,7 +279,8 @@ export function Roads() {
       gantries,
       crosswalkTransforms,
     };
-  }, []);
+    // cv re-derives cheap layers when districts stream in; ribbons are cached
+  }, [cv]);
 
   /** Instanced boxes from dash-style transforms. */
   const boxesFrom = (
@@ -413,9 +461,11 @@ export function Roads() {
 
   return (
     <group>
-      <mesh geometry={roadGeo} receiveShadow>
-        <meshStandardMaterial color={ASPHALT} roughness={0.94} />
-      </mesh>
+      {roadGeos.map((g, i) => (
+        <mesh key={`r${i}`} geometry={g} receiveShadow>
+          <meshStandardMaterial color={ASPHALT} roughness={0.94} />
+        </mesh>
+      ))}
       <mesh geometry={junctionGeo} receiveShadow>
         <meshStandardMaterial color={ASPHALT_LIGHT} roughness={0.94} />
       </mesh>
@@ -433,16 +483,16 @@ export function Roads() {
           <meshStandardMaterial color={BIKE_GREEN} roughness={0.9} />
         </mesh>
       )}
-      {pathGeo && (
-        <mesh geometry={pathGeo} receiveShadow>
+      {pathGeos.map((g, i) => (
+        <mesh key={`p${i}`} geometry={g} receiveShadow>
           <meshStandardMaterial color={DIRT} roughness={1} />
         </mesh>
-      )}
-      {freewayGeo && (
-        <mesh geometry={freewayGeo} receiveShadow>
+      ))}
+      {freewayGeos.map((g, i) => (
+        <mesh key={`f${i}`} geometry={g} receiveShadow>
           <meshStandardMaterial color={FREEWAY} roughness={0.96} />
         </mesh>
-      )}
+      ))}
       <primitive object={dashMesh} />
       <primitive object={freewayDashMesh} />
       <primitive object={barrierMesh} />

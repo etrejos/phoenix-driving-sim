@@ -1,13 +1,22 @@
 import { useMemo } from "react";
 import * as THREE from "three";
-import { CITY } from "./cityModel";
+import { CITY, useCityVersion } from "./cityModel";
 import { mergeGeometries } from "./geometry";
 
 // Curb-parked car palette: washed-out desert daily drivers
-const COLORS = ["#d8d8d8", "#8a8f94", "#20242a", "#8e2f2f", "#2f4e8e", "#3d7a6a"];
+const COLORS = [
+  "#d8d8d8",
+  "#8a8f94",
+  "#20242a",
+  "#8e2f2f",
+  "#2f4e8e",
+  "#3d7a6a",
+];
 
 export function ParkedCars() {
+  const cv = useCityVersion();
   const meshes = useMemo(() => {
+    void cv;
     const body = new THREE.BoxGeometry(1.86, 0.62, 4.5);
     body.translate(0, 0.55, 0);
     const cabin = new THREE.BoxGeometry(1.64, 0.52, 2.3);
@@ -46,7 +55,7 @@ export function ParkedCars() {
       out.push(im);
     }
     return out;
-  }, []);
+  }, [cv]);
 
   return (
     <group>
