@@ -7,6 +7,7 @@ import {
   roadsNear,
   sidewalksFor,
   useCityVersion,
+  type Road,
   type Vec2,
 } from "./cityModel";
 import { SIGNALS } from "../traffic/signals";
@@ -14,6 +15,28 @@ import { mergeGeometries } from "./geometry";
 import { dayNight } from "./dayNight";
 
 const hash01 = (n: number) => Math.abs(Math.sin(n * 91.17) * 43758.5453) % 1;
+
+/** Group roads by district with a change signature, so prop layers only
+ *  rebuild instanced meshes for districts that actually changed on merge. */
+function roadsByDistrict(
+  skip: (kind: string) => boolean,
+): Map<string, { sig: string; roads: Road[] }> {
+  const byDistrict = new Map<string, Road[]>();
+  for (const road of CITY.roads) {
+    if (skip(road.kind)) continue;
+    const d = road.district ?? "downtown-core";
+    const arr = byDistrict.get(d) ?? [];
+    arr.push(road);
+    byDistrict.set(d, arr);
+  }
+  const out = new Map<string, { sig: string; roads: Road[] }>();
+  for (const [d, roads] of byDistrict) {
+    let pts = 0;
+    for (const r of roads) pts += r.points.length;
+    out.set(d, { sig: `${roads.length}:${pts}`, roads });
+  }
+  return out;
+}
 
 /** Roads that get no street props (alleys, trails, freeways, ramps). */
 const noProps = (kind: string) =>
@@ -38,53 +61,93 @@ function palmCrownGeometry(): THREE.BufferGeometry {
   return mergeGeometries(fronds);
 }
 
+interface PalmSpot {
+  x: number;
+  z: number;
+  s: number;
+  rot: number;
+}
+
 export function Palms() {
   const cv = useCityVersion();
-  const { trunkMesh, crownMesh } = useMemo(() => {
+  // Spots are cached per district (generation scans roads + junctions);
+  // the two global InstancedMeshes rebuild only when a district changed —
+  // ~180 extra per-district draw calls cost ~10 fps, so meshes stay global.
+  const cache = useRef(new Map<string, { sig: string; spots: PalmSpot[] }>());
+  const built = useRef<{
+    trunk: THREE.InstancedMesh;
+    crown: THREE.InstancedMesh;
+  } | null>(null);
+  const shared = useMemo(() => {
+    const trunkGeo = new THREE.CylinderGeometry(0.14, 0.22, 6, 6);
+    trunkGeo.translate(0, 3, 0);
+    return {
+      trunkGeo,
+      trunkMat: new THREE.MeshStandardMaterial({
+        color: "#8a6f4d",
+        roughness: 1,
+      }),
+      crownGeo: palmCrownGeometry(),
+      crownMat: new THREE.MeshStandardMaterial({
+        color: "#4a7a3a",
+        roughness: 0.9,
+        side: THREE.DoubleSide,
+      }),
+    };
+  }, []);
+  const { trunk: trunkMesh, crown: crownMesh } = useMemo(() => {
     void cv;
-    const spots: { x: number; z: number; s: number; rot: number }[] = [];
-    for (const road of CITY.roads) {
-      if (noProps(road.kind)) continue;
-      const { left, right } = sidewalksFor(road);
-      for (const side of [left, right]) {
-        let acc = hash01(road.id) * 14;
-        for (let i = 1; i < side.length; i++) {
-          const a = side[i - 1],
-            b = side[i];
-          const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-          acc += segLen;
-          if (acc > 22) {
-            acc = 0;
-            if (hash01(road.id * 31 + i) < 0.5) continue;
-            const p = b;
-            if (junctionNear(p.x, p.z, 5)) continue;
-            spots.push({
-              x: p.x,
-              z: p.z,
-              s: 0.8 + hash01(i * 7 + road.id) * 0.5,
-              rot: hash01(i + road.id) * Math.PI * 2,
-            });
+    const byDistrict = roadsByDistrict(noProps);
+    let dirty = false;
+    for (const [d, { sig, roads }] of byDistrict) {
+      const prev = cache.current.get(d);
+      if (prev && prev.sig === sig) continue;
+      dirty = true;
+      const spots: PalmSpot[] = [];
+      for (const road of roads) {
+        const { left, right } = sidewalksFor(road);
+        for (const side of [left, right]) {
+          let acc = hash01(road.id) * 14;
+          for (let i = 1; i < side.length; i++) {
+            const a = side[i - 1],
+              b = side[i];
+            const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+            acc += segLen;
+            if (acc > 22) {
+              acc = 0;
+              if (hash01(road.id * 31 + i) < 0.5) continue;
+              const p = b;
+              if (junctionNear(p.x, p.z, 5)) continue;
+              spots.push({
+                x: p.x,
+                z: p.z,
+                s: 0.8 + hash01(i * 7 + road.id) * 0.5,
+                rot: hash01(i + road.id) * Math.PI * 2,
+              });
+            }
           }
         }
       }
+      cache.current.set(d, { sig, spots });
     }
-
-    const trunkGeo = new THREE.CylinderGeometry(0.14, 0.22, 6, 6);
-    trunkGeo.translate(0, 3, 0);
-    const trunkMat = new THREE.MeshStandardMaterial({
-      color: "#8a6f4d",
-      roughness: 1,
-    });
-    const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, spots.length);
-
-    const crownGeo = palmCrownGeometry();
-    const crownMat = new THREE.MeshStandardMaterial({
-      color: "#4a7a3a",
-      roughness: 0.9,
-      side: THREE.DoubleSide,
-    });
-    const crownMesh = new THREE.InstancedMesh(crownGeo, crownMat, spots.length);
-
+    for (const [d] of cache.current) {
+      if (!byDistrict.has(d)) {
+        cache.current.delete(d);
+        dirty = true;
+      }
+    }
+    if (!dirty && built.current) return built.current;
+    const spots = [...cache.current.values()].flatMap((v) => v.spots);
+    const trunk = new THREE.InstancedMesh(
+      shared.trunkGeo,
+      shared.trunkMat,
+      spots.length,
+    );
+    const crown = new THREE.InstancedMesh(
+      shared.crownGeo,
+      shared.crownMat,
+      spots.length,
+    );
     const mtx = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -95,19 +158,24 @@ export function Palms() {
         q,
         new THREE.Vector3(1, p.s, 1),
       );
-      trunkMesh.setMatrixAt(i, mtx);
+      trunk.setMatrixAt(i, mtx);
       mtx.compose(
         new THREE.Vector3(p.x, 6 * p.s, p.z),
         q,
         new THREE.Vector3(p.s, p.s, p.s),
       );
-      crownMesh.setMatrixAt(i, mtx);
+      crown.setMatrixAt(i, mtx);
     });
-    trunkMesh.instanceMatrix.needsUpdate = true;
-    crownMesh.instanceMatrix.needsUpdate = true;
-    trunkMesh.castShadow = true;
-    return { trunkMesh, crownMesh };
-  }, [cv]);
+    trunk.instanceMatrix.needsUpdate = true;
+    crown.instanceMatrix.needsUpdate = true;
+    trunk.castShadow = true;
+    if (built.current) {
+      built.current.trunk.dispose();
+      built.current.crown.dispose();
+    }
+    built.current = { trunk, crown };
+    return built.current;
+  }, [cv, shared]);
 
   return (
     <group>
@@ -141,42 +209,73 @@ function saguaroGeometry(): THREE.BufferGeometry {
   return mergeGeometries(parts);
 }
 
+interface SaguaroSpot {
+  x: number;
+  z: number;
+  s: number;
+  rot: number;
+}
+
 /** Saguaro forest along the dirt trails (South Mountain + the preserve). */
 export function Saguaros() {
   const cv = useCityVersion();
+  const cache = useRef(
+    new Map<string, { sig: string; spots: SaguaroSpot[] }>(),
+  );
+  const built = useRef<THREE.InstancedMesh | null>(null);
+  const shared = useMemo(
+    () => ({
+      geo: saguaroGeometry(),
+      mat: new THREE.MeshStandardMaterial({
+        color: "#3e7d38",
+        roughness: 0.95,
+      }),
+    }),
+    [],
+  );
   const mesh = useMemo(() => {
     void cv;
-    const spots: { x: number; z: number; s: number; rot: number }[] = [];
-    for (const road of CITY.roads) {
-      if (road.kind !== "path") continue;
-      let acc = hash01(road.id * 13) * 18;
-      for (let i = 1; i < road.points.length; i++) {
-        const a = road.points[i - 1],
-          b = road.points[i];
-        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-        acc += segLen;
-        if (acc <= 30) continue;
-        acc = 0;
-        const h = hash01(road.id * 7 + i * 3);
-        if (h < 0.35) continue;
-        const side = h < 0.67 ? 1 : -1;
-        const off = 4.5 + hash01(i + road.id) * 6;
-        const ux = (b.x - a.x) / (segLen || 1),
-          uz = (b.z - a.z) / (segLen || 1);
-        spots.push({
-          x: b.x - uz * off * side,
-          z: b.z + ux * off * side,
-          s: 0.6 + hash01(i * 11 + road.id) * 0.75,
-          rot: hash01(i + road.id * 5) * Math.PI * 2,
-        });
+    const byDistrict = roadsByDistrict((kind) => kind !== "path");
+    let dirty = false;
+    for (const [d, { sig, roads }] of byDistrict) {
+      const prev = cache.current.get(d);
+      if (prev && prev.sig === sig) continue;
+      dirty = true;
+      const spots: SaguaroSpot[] = [];
+      for (const road of roads) {
+        let acc = hash01(road.id * 13) * 18;
+        for (let i = 1; i < road.points.length; i++) {
+          const a = road.points[i - 1],
+            b = road.points[i];
+          const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+          acc += segLen;
+          if (acc <= 30) continue;
+          acc = 0;
+          const h = hash01(road.id * 7 + i * 3);
+          if (h < 0.35) continue;
+          const side = h < 0.67 ? 1 : -1;
+          const off = 4.5 + hash01(i + road.id) * 6;
+          const ux = (b.x - a.x) / (segLen || 1),
+            uz = (b.z - a.z) / (segLen || 1);
+          spots.push({
+            x: b.x - uz * off * side,
+            z: b.z + ux * off * side,
+            s: 0.6 + hash01(i * 11 + road.id) * 0.75,
+            rot: hash01(i + road.id * 5) * Math.PI * 2,
+          });
+        }
+      }
+      cache.current.set(d, { sig, spots });
+    }
+    for (const [d] of cache.current) {
+      if (!byDistrict.has(d)) {
+        cache.current.delete(d);
+        dirty = true;
       }
     }
-    const geo = saguaroGeometry();
-    const mat = new THREE.MeshStandardMaterial({
-      color: "#3e7d38",
-      roughness: 0.95,
-    });
-    const m = new THREE.InstancedMesh(geo, mat, spots.length);
+    if (!dirty && built.current) return built.current;
+    const spots = [...cache.current.values()].flatMap((v) => v.spots);
+    const mesh = new THREE.InstancedMesh(shared.geo, shared.mat, spots.length);
     const mtx = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -187,12 +286,14 @@ export function Saguaros() {
         q,
         new THREE.Vector3(p.s, p.s, p.s),
       );
-      m.setMatrixAt(i, mtx);
+      mesh.setMatrixAt(i, mtx);
     });
-    m.instanceMatrix.needsUpdate = true;
-    m.castShadow = true;
-    return m;
-  }, [cv]);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
+    if (built.current) built.current.dispose();
+    built.current = mesh;
+    return mesh;
+  }, [cv, shared]);
 
   return <primitive object={mesh} />;
 }
@@ -227,45 +328,106 @@ function glowTexture(): THREE.Texture {
   return new THREE.CanvasTexture(c);
 }
 
+interface LightSpot {
+  x: number;
+  z: number;
+  rot: number;
+}
+
 export function Streetlights() {
   const cv = useCityVersion();
-  const { mesh, glowMesh, poolMesh, headMat, poolMat } = useMemo(() => {
+  const cache = useRef(new Map<string, { sig: string; spots: LightSpot[] }>());
+  const built = useRef<{
+    mesh: THREE.InstancedMesh;
+    glowMesh: THREE.InstancedMesh;
+    poolMesh: THREE.InstancedMesh;
+  } | null>(null);
+  const shared = useMemo(() => {
+    const poolGeo = new THREE.CircleGeometry(8, 20);
+    poolGeo.rotateX(-Math.PI / 2);
+    return {
+      geo: cobraPoleGeometry(),
+      poleMat: new THREE.MeshStandardMaterial({
+        color: "#3f4448",
+        roughness: 0.6,
+        metalness: 0.5,
+      }),
+      headGeo: new THREE.BoxGeometry(0.95, 0.18, 0.32),
+      headMat: new THREE.MeshStandardMaterial({
+        color: "#3f4448",
+        emissive: "#ffd98a",
+        emissiveIntensity: 0.05,
+      }),
+      poolGeo,
+      poolMat: new THREE.MeshBasicMaterial({
+        map: glowTexture(),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    };
+  }, []);
+  const { mesh, glowMesh, poolMesh } = useMemo(() => {
     void cv;
-    const spots: { x: number; z: number; rot: number }[] = [];
-    for (const road of CITY.roads) {
-      if (noProps(road.kind)) continue;
-      const pts = road.points;
-      let acc = hash01(road.id * 3) * 20;
-      let side = 1;
-      for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1],
-          b = pts[i];
-        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-        acc += segLen;
-        if (acc > 34) {
-          acc = 0;
-          side = -side;
-          let dx = (b.x - a.x) / (segLen || 1),
-            dz = (b.z - a.z) / (segLen || 1);
-          const off = (road.width / 2 + 0.9) * side;
-          const x = b.x - dz * off,
-            z = b.z + dx * off;
-          if (junctionNear(x, z, 3)) continue;
-          // arm (+x local) should point back toward the road center
-          const tx = dz * Math.sign(off),
-            tz = -dx * Math.sign(off);
-          const rot = Math.atan2(-tz, tx);
-          spots.push({ x, z, rot });
+    const byDistrict = roadsByDistrict(noProps);
+    let dirty = false;
+    for (const [d, { sig, roads }] of byDistrict) {
+      const prev = cache.current.get(d);
+      if (prev && prev.sig === sig) continue;
+      dirty = true;
+      const spots: LightSpot[] = [];
+      for (const road of roads) {
+        const pts = road.points;
+        let acc = hash01(road.id * 3) * 20;
+        let side = 1;
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1],
+            b = pts[i];
+          const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+          acc += segLen;
+          if (acc > 34) {
+            acc = 0;
+            side = -side;
+            let dx = (b.x - a.x) / (segLen || 1),
+              dz = (b.z - a.z) / (segLen || 1);
+            const off = (road.width / 2 + 0.9) * side;
+            const x = b.x - dz * off,
+              z = b.z + dx * off;
+            if (junctionNear(x, z, 3)) continue;
+            // arm (+x local) should point back toward the road center
+            const tx = dz * Math.sign(off),
+              tz = -dx * Math.sign(off);
+            const rot = Math.atan2(-tz, tx);
+            spots.push({ x, z, rot });
+          }
         }
       }
+      cache.current.set(d, { sig, spots });
     }
-    const geo = cobraPoleGeometry();
-    const mat = new THREE.MeshStandardMaterial({
-      color: "#3f4448",
-      roughness: 0.6,
-      metalness: 0.5,
-    });
-    const m = new THREE.InstancedMesh(geo, mat, spots.length);
+    for (const [d] of cache.current) {
+      if (!byDistrict.has(d)) {
+        cache.current.delete(d);
+        dirty = true;
+      }
+    }
+    if (!dirty && built.current) return built.current;
+    const spots = [...cache.current.values()].flatMap((v) => v.spots);
+    const mesh = new THREE.InstancedMesh(
+      shared.geo,
+      shared.poleMat,
+      spots.length,
+    );
+    const glowMesh = new THREE.InstancedMesh(
+      shared.headGeo,
+      shared.headMat,
+      spots.length,
+    );
+    const poolMesh = new THREE.InstancedMesh(
+      shared.poolGeo,
+      shared.poolMat,
+      spots.length,
+    );
     const mtx = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -276,32 +438,12 @@ export function Streetlights() {
         q,
         new THREE.Vector3(1, 1, 1),
       );
-      m.setMatrixAt(i, mtx);
+      mesh.setMatrixAt(i, mtx);
     });
-    m.instanceMatrix.needsUpdate = true;
-    m.castShadow = true;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
 
-    // glowing lamp heads (separate instanced mesh at the head tips)
-    const headGeo = new THREE.BoxGeometry(0.95, 0.18, 0.32);
-    const headMat = new THREE.MeshStandardMaterial({
-      color: "#3f4448",
-      emissive: "#ffd98a",
-      emissiveIntensity: 0.05,
-    });
-    const glowMesh = new THREE.InstancedMesh(headGeo, headMat, spots.length);
-
-    // warm light pools on the ground (additive, fade in at night)
-    const poolGeo = new THREE.CircleGeometry(8, 20);
-    poolGeo.rotateX(-Math.PI / 2);
-    const poolMat = new THREE.MeshBasicMaterial({
-      map: glowTexture(),
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const poolMesh = new THREE.InstancedMesh(poolGeo, poolMat, spots.length);
-
+    // glowing lamp heads at the tips + warm light pools on the ground
     const hm = new THREE.Matrix4();
     spots.forEach((p, i) => {
       // head tip: local (3.2, 7.15, 0) under rotation.y = p.rot
@@ -323,13 +465,19 @@ export function Streetlights() {
     });
     glowMesh.instanceMatrix.needsUpdate = true;
     poolMesh.instanceMatrix.needsUpdate = true;
-    return { mesh: m, glowMesh, poolMesh, headMat, poolMat };
-  }, [cv]);
+    if (built.current) {
+      built.current.mesh.dispose();
+      built.current.glowMesh.dispose();
+      built.current.poolMesh.dispose();
+    }
+    built.current = { mesh, glowMesh, poolMesh };
+    return built.current;
+  }, [cv, shared]);
 
   useFrame(() => {
     const n = dayNight.night;
-    headMat.emissiveIntensity = 0.05 + n * 3.2;
-    poolMat.opacity = n * 0.55;
+    shared.headMat.emissiveIntensity = 0.05 + n * 3.2;
+    shared.poolMat.opacity = n * 0.55;
   });
 
   return (
@@ -363,27 +511,62 @@ function mastGeometry(armLen: number): THREE.BufferGeometry {
   return mergeGeometries(parts);
 }
 
+interface ClusterBuild {
+  group: THREE.Group;
+  heads: SignalHeadRefs[];
+}
+
+/** Geometries unique to a cluster (mast arms sized to the road width). */
+function disposeCluster(b: ClusterBuild) {
+  b.group.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.geometry.dispose();
+  });
+}
+
 export function TrafficSignals() {
   const cv = useCityVersion();
+  // Clusters are rebuilt per city version but their geometry only depends on
+  // position + road width + left-lane flags: cache per cluster and only
+  // re-derive the (array-index) clusterId on each pass.
+  const cache = useRef(new Map<string, ClusterBuild>());
+  const shared = useMemo(
+    () => ({
+      poleMat: new THREE.MeshStandardMaterial({
+        color: "#2e3235",
+        roughness: 0.55,
+        metalness: 0.6,
+      }),
+      housingMat: new THREE.MeshStandardMaterial({
+        color: "#1c1e20",
+        roughness: 0.7,
+      }),
+    }),
+    [],
+  );
   const { groups, heads } = useMemo(() => {
     void cv;
+    const { poleMat, housingMat } = shared;
     const groups: THREE.Group[] = [];
     const heads: SignalHeadRefs[] = [];
-    const poleMat = new THREE.MeshStandardMaterial({
-      color: "#2e3235",
-      roughness: 0.55,
-      metalness: 0.6,
-    });
-    const housingMat = new THREE.MeshStandardMaterial({
-      color: "#1c1e20",
-      roughness: 0.7,
-    });
+    const seen = new Set<string>();
 
     for (const c of CITY.clusters) {
       const near = roadsNear(c.x, c.z, 34).filter((r) =>
         r.points.some((p) => Math.hypot(p.x - c.x, p.z - c.z) < 32),
       );
       const w = Math.max(9, ...near.map((r) => r.width));
+      const key = `${Math.round(c.x)},${Math.round(c.z)}:${w}:${
+        c.leftLanes.NS ? 1 : 0
+      }${c.leftLanes.EW ? 1 : 0}`;
+      seen.add(key);
+      const hit = cache.current.get(key);
+      if (hit) {
+        for (const h of hit.heads) h.clusterId = c.id;
+        groups.push(hit.group);
+        heads.push(...hit.heads);
+        continue;
+      }
+      const clusterHeads: SignalHeadRefs[] = [];
       const corner = w / 2 + 1.2;
       const armLen = w / 2 + 2;
       const mast = mastGeometry(armLen);
@@ -468,12 +651,26 @@ export function TrafficSignals() {
           g.add(arrowLamp);
         }
 
-        heads.push({ clusterId: c.id, axis: cor.axis, mats, arrow, hasLeft });
+        clusterHeads.push({
+          clusterId: c.id,
+          axis: cor.axis,
+          mats,
+          arrow,
+          hasLeft,
+        });
       }
       groups.push(g);
+      heads.push(...clusterHeads);
+      cache.current.set(key, { group: g, heads: clusterHeads });
+    }
+    for (const [k, b] of cache.current) {
+      if (!seen.has(k)) {
+        disposeCluster(b);
+        cache.current.delete(k);
+      }
     }
     return { groups, heads };
-  }, [cv]);
+  }, [cv, shared]);
 
   useFrame(({ clock }) => {
     const blink = clock.elapsedTime % 1.06 < 0.53;
