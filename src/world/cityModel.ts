@@ -11,6 +11,7 @@ import rawTempe from "../assets/city/tempe.json";
 import rawPreserve from "../assets/city/preserve.json";
 import rawSouthMountain from "../assets/city/south-mountain.json";
 import rawFreeways from "../assets/city/freeways.json";
+import rawSkyHarbor from "../assets/city/sky-harbor.json";
 
 export interface Vec2 {
   x: number;
@@ -55,6 +56,25 @@ export interface RailRaw {
   points: [number, number][];
   /** railway tag: light_rail (default for older fetches) or rail (freight) */
   kind?: string;
+  /** source district (provenance for tram vs Sky Train split) */
+  district?: string;
+}
+
+export interface AerowayRaw {
+  id: number;
+  kind: string; // runway | taxiway | apron | hangar
+  ref: string | null;
+  width: number | null;
+  closed: boolean;
+  nodeIds: number[];
+  points: [number, number][];
+}
+
+export interface TowerRaw {
+  id: number;
+  x: number;
+  z: number;
+  height: number | null;
 }
 
 export interface LaneEvent {
@@ -137,6 +157,21 @@ export interface CityModel {
   tram: { id: number; points: Vec2[] }[];
   /** open water rings (Tempe Town Lake) */
   water: { id: number; name: string | null; points: Vec2[] }[];
+  /** Sky Harbor airfield: runways/taxiways (open) + aprons (closed rings) */
+  aeroways: {
+    id: number;
+    kind: string;
+    ref: string | null;
+    width: number | null;
+    closed: boolean;
+    points: Vec2[];
+  }[];
+  /** air-traffic control tower(s) */
+  towers: { x: number; z: number; height: number | null }[];
+  /** PHX Sky Train guideway (elevated airport people mover) */
+  skyTrain: { id: number; points: Vec2[] }[];
+  /** Sky Train station nodes (44th St .. Rental Car Center) */
+  skyTrainStops: { id: number; x: number; z: number; name: string | null }[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** nodeId -> lane indices that can be ENTERED from that node */
   lanesFromNode: Map<number, Lane[]>;
@@ -286,6 +321,7 @@ interface RawCanal {
 }
 
 interface RawCity {
+  meta?: { district?: string };
   roads: RoadRaw[];
   buildings: BuildingRaw[];
   signals: SignalRaw[];
@@ -294,6 +330,12 @@ interface RawCity {
   stops?: StopRaw[];
   canals?: RawCanal[];
   water?: RawCanal[];
+  aeroways?: AerowayRaw[];
+  towers?: TowerRaw[];
+}
+
+interface StopWithDistrict extends StopRaw {
+  district?: string;
 }
 
 /** Splice two truncated chains of the same OSM element (same id, cut at a
@@ -344,10 +386,13 @@ function mergeRaw(districts: RawCity[]): RawCity {
   const signals = new Map<number, SignalRaw>();
   const crossings = new Map<number, SignalRaw>();
   const rail = new Map<number, RailRaw>();
-  const stops = new Map<number, StopRaw>();
+  const stops = new Map<number, StopWithDistrict>();
   const canals = new Map<number, RawCanal>();
   const water = new Map<number, RawCanal>();
+  const aeroways = new Map<number, AerowayRaw>();
+  const towers = new Map<number, TowerRaw>();
   for (const d of districts) {
+    const district = d.meta?.district;
     for (const r of d.roads) {
       const prev = roads.get(r.id);
       if (!prev) {
@@ -365,11 +410,12 @@ function mergeRaw(districts: RawCity[]): RawCity {
     for (const s of d.signals) if (!signals.has(s.id)) signals.set(s.id, s);
     for (const c of d.crossings)
       if (!crossings.has(c.id)) crossings.set(c.id, c);
-    for (const st of d.stops ?? []) if (!stops.has(st.id)) stops.set(st.id, st);
+    for (const st of d.stops ?? [])
+      if (!stops.has(st.id)) stops.set(st.id, { ...st, district });
     for (const rl of d.rail) {
       const prev = rail.get(rl.id);
       if (!prev) {
-        rail.set(rl.id, rl);
+        rail.set(rl.id, { ...rl, district });
         continue;
       }
       const key = (p: [number, number]) => `${p[0]},${p[1]}`;
@@ -383,8 +429,23 @@ function mergeRaw(districts: RawCity[]): RawCity {
         id: rl.id,
         points: s.pts,
         kind: rl.kind ?? prev.kind,
+        district: prev.district ?? district,
       });
     }
+    for (const a of d.aeroways ?? []) {
+      const prev = aeroways.get(a.id);
+      if (!prev) {
+        aeroways.set(a.id, a);
+        continue;
+      }
+      const s = stitch(prev.nodeIds, prev.points, a.nodeIds, a.points);
+      aeroways.set(a.id, {
+        ...prev,
+        nodeIds: s.ids as number[],
+        points: s.pts,
+      });
+    }
+    for (const t of d.towers ?? []) if (!towers.has(t.id)) towers.set(t.id, t);
     for (const c of d.canals ?? []) {
       const prev = canals.get(c.id);
       if (!prev) {
@@ -425,6 +486,8 @@ function mergeRaw(districts: RawCity[]): RawCity {
     stops: [...stops.values()],
     canals: [...canals.values()],
     water: [...water.values()],
+    aeroways: [...aeroways.values()],
+    towers: [...towers.values()],
   };
 }
 
@@ -442,6 +505,7 @@ const RAW: RawCity = mergeRaw([
   rawPreserve as unknown as RawCity,
   rawSouthMountain as unknown as RawCity,
   rawFreeways as unknown as RawCity,
+  rawSkyHarbor as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {
@@ -973,13 +1037,19 @@ function buildModel(): CityModel {
     }
   }
 
+  const allStops = (data.stops ?? []) as StopWithDistrict[];
   return {
     roads: roads.filter(Boolean),
     lanes,
     buildings: data.buildings,
     clusters,
     junctions,
-    stops: data.stops ?? [],
+    stops: allStops
+      .filter((s) => s.district !== "sky-harbor")
+      .map((s) => ({ id: s.id, x: s.x, z: s.z, name: s.name })),
+    skyTrainStops: allStops
+      .filter((s) => s.district === "sky-harbor")
+      .map((s) => ({ id: s.id, x: s.x, z: s.z, name: s.name })),
     canals: (data.canals ?? [])
       .filter((c) => c.points.length > 1)
       .map((c) => ({
@@ -1007,7 +1077,7 @@ function buildModel(): CityModel {
         }));
       }),
     tram: data.rail
-      .filter((rw) => rw.kind === "tram")
+      .filter((rw) => rw.kind === "tram" && rw.district !== "sky-harbor")
       .flatMap((rw) => {
         const pts = rw.points.map(([x, z]) => v(x, z));
         return clipToBounds(pts, bounds, 150).map((run) => ({
@@ -1015,6 +1085,41 @@ function buildModel(): CityModel {
           points: run,
         }));
       }),
+    skyTrain: data.rail
+      .filter(
+        (rw) =>
+          (rw.kind === "tram" || rw.kind === "monorail") &&
+          rw.district === "sky-harbor",
+      )
+      .flatMap((rw) => {
+        const pts = rw.points.map(([x, z]) => v(x, z));
+        return clipToBounds(pts, bounds, 150).map((run) => ({
+          id: rw.id,
+          points: run,
+        }));
+      }),
+    aeroways: (data.aeroways ?? [])
+      .filter((a) => a.points.length > 1)
+      .flatMap((a): CityModel["aeroways"] => {
+        const pts = a.points.map(([x, z]) => v(x, z));
+        const base = {
+          id: a.id,
+          kind: a.kind,
+          ref: a.ref,
+          width: a.width,
+        };
+        if (a.closed) return [{ ...base, closed: true, points: pts }];
+        return clipToBounds(pts, bounds, 150).map((run) => ({
+          ...base,
+          closed: false,
+          points: run,
+        }));
+      }),
+    towers: (data.towers ?? []).map((t) => ({
+      x: t.x,
+      z: t.z,
+      height: t.height,
+    })),
     water: (data.water ?? [])
       .filter((w) => w.points.length > 2)
       .map((w) => ({

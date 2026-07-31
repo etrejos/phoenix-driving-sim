@@ -11,6 +11,7 @@ import { Canals } from "./Canals";
 import { Citrus } from "./Citrus";
 import { OldTownLights } from "./OldTownLights";
 import { TempeLake } from "./TempeLake";
+import { Airport } from "./Airport";
 import { Streetcar } from "../traffic/Streetcar";
 import { SceneEnvironment } from "./Environment";
 
@@ -32,6 +33,7 @@ export function City() {
       <Citrus />
       <OldTownLights />
       <TempeLake />
+      <Airport />
       <Streetcar />
       <Streetlights />
       <TrafficSignals />

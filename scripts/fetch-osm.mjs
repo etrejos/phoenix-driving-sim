@@ -40,6 +40,10 @@ const DISTRICTS = {
   // Stack, SR-51 (Piestewa), Loop 202 (Red Mountain), SR-143 (Hohokam).
   // Uses a motorway-focused query (arterials only, no buildings).
   'freeways': { south: 33.4050, west: -112.1400, north: 33.5700, east: -111.9700 },
+  // Phoenix Sky Harbor: 16th St (W) -> 44th St (E), Salt River bank (S) ->
+  // Loop 202 / Washington-Jefferson (N). Adds aeroway runways/taxiways/
+  // aprons + the control tower to the standard query.
+  'sky-harbor': { south: 33.4200, west: -112.0550, north: 33.4440, east: -111.9750 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
@@ -70,12 +74,15 @@ out skel qt;
 (
   way["highway"];
   way["building"];
-  way["railway"~"^(light_rail|rail|tram)$"];
+  way["railway"~"^(light_rail|rail|tram|monorail)$"];
   way["waterway"="canal"];
   way["natural"="water"];
   node["highway"="traffic_signals"];
   node["highway"="crossing"];
   node["railway"~"^(station|halt|tram_stop)$"];
+  ${DISTRICT === 'sky-harbor' ? `
+  way["aeroway"~"^(runway|taxiway|apron|hangar)$"];
+  node["aeroway"~"^(tower|control_tower)$"];` : ''}
 );
 out body;
 >;
@@ -188,6 +195,8 @@ function process(data) {
   const stops = [];
   const canals = [];
   const water = [];
+  const aeroways = [];
+  const towers = [];
 
   for (const el of data.elements) {
     const tags = el.tags || {};
@@ -202,6 +211,9 @@ function process(data) {
       } else if (tags.railway === 'station' || tags.railway === 'halt' || tags.railway === 'tram_stop') {
         const [x, z] = toLocal(el.lat, el.lon);
         stops.push({ id: el.id, x, z, name: tags.name || null });
+      } else if (tags.aeroway === 'tower' || tags.aeroway === 'control_tower') {
+        const [x, z] = toLocal(el.lat, el.lon);
+        towers.push({ id: el.id, x, z, height: parseFloat(tags.height) || null });
       }
       continue;
     }
@@ -249,8 +261,18 @@ function process(data) {
         height: Math.round(Math.min(height, 200) * 10) / 10,
         footprint: fp,
       });
-    } else if (tags.railway === 'light_rail' || tags.railway === 'rail' || tags.railway === 'tram') {
+    } else if (tags.railway === 'light_rail' || tags.railway === 'rail' || tags.railway === 'tram' || tags.railway === 'monorail') {
       rail.push({ id: el.id, points: pts, kind: tags.railway });
+    } else if (tags.aeroway && tags.aeroway !== 'tower' && tags.aeroway !== 'control_tower') {
+      aeroways.push({
+        id: el.id,
+        kind: tags.aeroway,
+        ref: tags.ref || tags.name || null,
+        width: parseFloat(tags.width) || null,
+        closed: el.nodes.length > 2 && el.nodes[0] === el.nodes[el.nodes.length - 1],
+        nodeIds: el.nodes,
+        points: pts,
+      });
     } else if (tags.waterway === 'canal') {
       canals.push({ id: el.id, name: tags.name || null, points: pts });
     } else if (tags.natural === 'water') {
@@ -263,7 +285,7 @@ function process(data) {
       origin: ORIGIN,
       bbox: BBOX,
       generatedAt: new Date().toISOString(),
-      counts: { roads: roads.length, buildings: buildings.length, signals: signals.length, crossings: crossings.length, rail: rail.length, stops: stops.length, canals: canals.length, water: water.length },
+      counts: { roads: roads.length, buildings: buildings.length, signals: signals.length, crossings: crossings.length, rail: rail.length, stops: stops.length, canals: canals.length, water: water.length, aeroways: aeroways.length, towers: towers.length },
     },
     roads,
     buildings,
@@ -273,6 +295,8 @@ function process(data) {
     stops,
     canals,
     water,
+    aeroways,
+    towers,
   };
 }
 
