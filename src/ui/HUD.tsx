@@ -4,6 +4,7 @@ import {
   CITY,
   cityVersion,
   districtAt,
+  getCityVersion,
   roadsNear,
   useCityVersion,
 } from "../world/cityModel";
@@ -31,7 +32,19 @@ export function HUD() {
   const [street, setStreet] = useState<string | null>(null);
   const [cross, setCross] = useState<string | null>(null);
   const [district, setDistrict] = useState("Downtown");
+  const [bigMap, setBigMap] = useState(false);
+  const bigMapRef = useRef<HTMLCanvasElement>(null);
   useCityVersion(); // re-render as districts stream in
+
+  // N toggles the full-metro map; Esc closes
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === "KeyN") setBigMap((v) => !v);
+      if (e.code === "Escape") setBigMap(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -141,6 +154,98 @@ export function HUD() {
     return () => clearInterval(id);
   }, []);
 
+  // Full-metro map: prerender roads/labels into an offscreen canvas once per
+  // city version (35k strokes), then cheap blits + live dots while open.
+  useEffect(() => {
+    if (!bigMap) return;
+    const cv = bigMapRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    const W = cv.width,
+      H = cv.height;
+
+    let baseV = -1;
+    let base: HTMLCanvasElement | null = null;
+    let px = (x: number) => x,
+      pz = (z: number) => z;
+    const renderBase = () => {
+      baseV = getCityVersion();
+      const off = document.createElement("canvas");
+      off.width = W;
+      off.height = H;
+      const o = off.getContext("2d")!;
+      const B = CITY.bounds;
+      const s = Math.min(
+        (W - 48) / (B.maxX - B.minX),
+        (H - 48) / (B.maxZ - B.minZ),
+      );
+      const ox = (W - (B.maxX - B.minX) * s) / 2;
+      const oz = (H - (B.maxZ - B.minZ) * s) / 2;
+      px = (x: number) => (x - B.minX) * s + ox;
+      pz = (z: number) => (z - B.minZ) * s + oz;
+      o.fillStyle = "rgba(14,11,9,0.97)";
+      o.fillRect(0, 0, W, H);
+      o.lineJoin = "round";
+      for (const r of CITY.roads) {
+        const fw = r.kind === "motorway" || r.kind === "trunk";
+        o.strokeStyle = fw
+          ? "#a8894f"
+          : r.kind === "primary" || r.kind === "secondary"
+            ? "#9095a0"
+            : r.kind === "path"
+              ? "#4a4438"
+              : "#585c64";
+        o.lineWidth = Math.max(fw ? 1.2 : 0.6, r.width * s * 0.55);
+        o.beginPath();
+        r.points.forEach((p, i) =>
+          i === 0 ? o.moveTo(px(p.x), pz(p.z)) : o.lineTo(px(p.x), pz(p.z)),
+        );
+        o.stroke();
+      }
+      o.fillStyle = "#f1c40f";
+      for (const c of CITY.clusters) o.fillRect(px(c.x) - 1, pz(c.z) - 1, 2, 2);
+      // district labels at bbox centers
+      o.font = "600 13px 'Courier New', monospace";
+      o.textAlign = "center";
+      o.fillStyle = "rgba(240,225,200,0.75)";
+      for (const d of CITY.districts)
+        o.fillText(
+          d.label.toUpperCase(),
+          px((d.minX + d.maxX) / 2),
+          pz((d.minZ + d.maxZ) / 2),
+        );
+      base = off;
+    };
+
+    const draw = () => {
+      if (!base || baseV !== getCityVersion()) renderBase();
+      ctx.drawImage(base!, 0, 0);
+      ctx.fillStyle = "#d7dbe0";
+      for (const c of trafficState.cars)
+        ctx.fillRect(px(c.x) - 1.2, pz(c.z) - 1.2, 2.4, 2.4);
+      ctx.fillStyle = "#19b5b8";
+      for (const t of trafficState.trains)
+        ctx.fillRect(px(t.x) - 2, pz(t.z) - 2, 4, 4);
+      // player arrow
+      ctx.save();
+      ctx.translate(px(playerState.pos.x), pz(playerState.pos.z));
+      ctx.rotate(Math.PI - playerState.heading);
+      ctx.fillStyle = "#ff453a";
+      ctx.beginPath();
+      ctx.moveTo(0, -8);
+      ctx.lineTo(5.4, 6.4);
+      ctx.lineTo(-5.4, 6.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    draw();
+    const id = setInterval(draw, 200);
+    return () => clearInterval(id);
+  }, [bigMap]);
+
   return (
     <div className="hud">
       <div className="hud-title">
@@ -188,10 +293,16 @@ export function HUD() {
         </div>
         <div>
           <b>C</b> camera &nbsp; <b>V</b> car &nbsp; <b>M</b> sound{" "}
-          {muted ? "off" : "on"} &nbsp; <b>T</b> time &nbsp; <b>R</b> replay{" "}
-          <b>F</b> first friday
+          {muted ? "off" : "on"} &nbsp; <b>N</b> map &nbsp; <b>T</b> time &nbsp;{" "}
+          <b>R</b> replay <b>F</b> first friday
         </div>
       </div>
+      {bigMap && (
+        <div className="hud-bigmap" onClick={() => setBigMap(false)}>
+          <canvas ref={bigMapRef} width={1024} height={1024} />
+          <div className="hud-bigmap-hint">N / Esc / click to close</div>
+        </div>
+      )}
     </div>
   );
 }
