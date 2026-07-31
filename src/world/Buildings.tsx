@@ -78,13 +78,23 @@ function sanitizeFootprint(fp: [number, number][]): [number, number][] | null {
 }
 
 /** Landmarks pulled out of the merged buckets for custom detailing. */
-type LandmarkKind = "chase" | "arena" | "capitol" | "gammage" | "stadium";
+type LandmarkKind =
+  | "chase"
+  | "arena"
+  | "capitol"
+  | "gammage"
+  | "stadium"
+  | "esplanade"
+  | "biltmore";
 const LANDMARKS: Record<string, LandmarkKind> = {
   "Chase Field": "chase",
   "Mortgage Matchup Center": "arena",
   "Arizona State Capitol": "capitol",
   "Mullett Arena": "arena",
   "Grady Gammage Memorial Auditorium": "gammage",
+  "Esplanade I": "esplanade",
+  "Esplanade II": "esplanade",
+  "Arizona Biltmore, LXR Hotels & Resorts": "biltmore",
 };
 
 /** Exact map first, then regex fallbacks for names that vary in OSM. */
@@ -96,6 +106,8 @@ function landmarkKindFor(name: string): LandmarkKind | undefined {
     /Sun Devil Stadium|Mountain America Stadium|Scottsdale Stadium/i.test(name)
   )
     return "stadium";
+  if (/^Esplanade\b/i.test(name)) return "esplanade";
+  if (/Arizona Biltmore/i.test(name)) return "biltmore";
   return undefined;
 }
 
@@ -529,8 +541,17 @@ export function Buildings() {
           minZ,
           maxZ,
           // Chase Field's OSM height (73.7) reads as a tower; cap the walls,
-          // the big white roof reads as the landmark
-          height: kind === "chase" ? 26 : b.height,
+          // the big white roof reads as the landmark. The Esplanade towers
+          // are ~100 m bronze slabs (OSM says 42); the Biltmore is a low
+          // sprawl, clamp it.
+          height:
+            kind === "chase"
+              ? 26
+              : kind === "esplanade"
+                ? 88
+                : kind === "biltmore"
+                  ? Math.min(b.height, 13)
+                  : b.height,
         });
         continue;
       }
@@ -579,6 +600,15 @@ export function Buildings() {
         roofs.push(roof);
       }
     }
+
+    (window as unknown as Record<string, unknown>).__landmarks = landmarks.map(
+      (l) => ({
+        kind: l.kind,
+        h: l.height,
+        cx: Math.round((l.minX + l.maxX) / 2),
+        cz: Math.round((l.minZ + l.maxZ) / 2),
+      }),
+    );
 
     const bucketMeshes: THREE.Mesh[] = [];
     perBucket.forEach((geos, i) => {
@@ -644,11 +674,16 @@ export function Buildings() {
               ? "#c9a18a" // rose-tan concrete
               : lm.kind === "stadium"
                 ? "#b9b3aa" // bowl concrete
-                : "#cfd3d6";
+                : lm.kind === "esplanade"
+                  ? "#6f4c24" // bronze glass
+                  : lm.kind === "biltmore"
+                    ? "#e6d2ac" // warm Wright-textile-block sand
+                    : "#cfd3d6";
       const wallMat = new THREE.MeshStandardMaterial({
         color: wallColor,
-        roughness: 0.85,
-        metalness: lm.kind === "arena" ? 0.25 : 0.0,
+        roughness: lm.kind === "esplanade" ? 0.3 : 0.85,
+        metalness:
+          lm.kind === "esplanade" ? 0.55 : lm.kind === "arena" ? 0.25 : 0.0,
         side: THREE.DoubleSide,
       });
       if (lm.kind !== "gammage" && lm.kind !== "stadium") {
@@ -665,7 +700,12 @@ export function Buildings() {
       }
 
       const roofMat = new THREE.MeshStandardMaterial({
-        color: "#e9e6df",
+        color:
+          lm.kind === "biltmore"
+            ? "#7d9272" // sage-green copper
+            : lm.kind === "esplanade"
+              ? "#33241a" // dark bronze
+              : "#e9e6df",
         roughness: 0.55,
         metalness: 0.05,
       });
@@ -813,7 +853,7 @@ export function Buildings() {
         const tipMesh = new THREE.Mesh(tip, copperMat);
         tipMesh.position.set(cx, h + 4.4 + drumR * 0.72 + 3.6, cz);
         landmarkMeshes.push(tipMesh);
-      } else {
+      } else if (lm.kind === "arena") {
         // arena: low white dome + Suns-purple band at the rim
         const r = Math.min(w, d) * 0.46;
         const dome = new THREE.SphereGeometry(
@@ -845,6 +885,26 @@ export function Buildings() {
         bandMesh.position.set(cx, h * 0.82, cz);
         landmarkMeshes.push(bandMesh);
       }
+      if (lm.kind === "esplanade") {
+        // white lattice crown band near the top + rooftop mechanical box
+        const crown = new THREE.Mesh(
+          new THREE.BoxGeometry(w + 0.5, 1.4, d + 0.5),
+          new THREE.MeshStandardMaterial({
+            color: "#e8e2d4",
+            roughness: 0.5,
+          }),
+        );
+        crown.position.set(cx, h - 2.2, cz);
+        landmarkMeshes.push(crown);
+        const mech = new THREE.Mesh(
+          new THREE.BoxGeometry(w * 0.32, 2.6, d * 0.26),
+          wallMat,
+        );
+        mech.position.set(cx, h + 1.3, cz);
+        mech.castShadow = true;
+        landmarkMeshes.push(mech);
+      }
+      // biltmore: the low sage-roofed sprawl itself is the landmark
     }
 
     return {
