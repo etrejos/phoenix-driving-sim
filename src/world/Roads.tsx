@@ -5,7 +5,10 @@ import { ribbonGeometry, mergeGeometries, discGeometry } from "./geometry";
 
 const ASPHALT = "#50505a";
 const ASPHALT_LIGHT = "#585862";
+const FREEWAY = "#64646d"; // concrete
 const DIRT = "#8a6f4d";
+const LANE_W = 3.2;
+const isFreeway = (kind: string) => kind === "motorway" || kind === "trunk";
 const MARKING_YELLOW = "#c9a227";
 const MARKING_WHITE = "#d8d8d2";
 const BIKE_GREEN = "#1f7a4d";
@@ -59,22 +62,32 @@ export function Roads() {
   const {
     roadGeo,
     pathGeo,
+    freewayGeo,
     junctionGeo,
     railGeo,
     bikeGeo,
     dashTransforms,
+    freewayDashTransforms,
+    barrierTransforms,
+    railStripTransforms,
+    gantries,
     crosswalkTransforms,
   } = useMemo(() => {
-    // Road ribbons (preserve trails get their own dirt mesh)
+    // Road ribbons (preserve trails get their own dirt mesh; freeways sit
+    // slightly proud of surface streets so crossings read as overpasses)
     const roadGeos: THREE.BufferGeometry[] = [];
     const pathGeos: THREE.BufferGeometry[] = [];
+    const freewayGeos: THREE.BufferGeometry[] = [];
     for (const r of CITY.roads) {
       if (r.kind === "path")
         pathGeos.push(ribbonGeometry(r.points, r.width, 0.018));
+      else if (isFreeway(r.kind))
+        freewayGeos.push(ribbonGeometry(r.points, r.width, 0.05));
       else roadGeos.push(ribbonGeometry(r.points, r.width, 0.02));
     }
     const roadGeo = mergeGeometries(roadGeos);
     const pathGeo = pathGeos.length ? mergeGeometries(pathGeos) : null;
+    const freewayGeo = freewayGeos.length ? mergeGeometries(freewayGeos) : null;
 
     // Junction discs (slightly lighter asphalt patches)
     const jGeos = CITY.junctions.map((j) =>
@@ -122,7 +135,58 @@ export function Roads() {
     const dashTransforms: { x: number; z: number; angle: number }[] = [];
     for (const r of CITY.roads) {
       if (r.oneway !== 0 || r.kind === "service" || r.kind === "path") continue;
+      if (isFreeway(r.kind)) continue;
       dashTransforms.push(...dashesAlong(r.points, 2.4, 4.5, nearJunction));
+    }
+
+    // Freeways: white lane dashes between lanes, concrete median barrier
+    // (left edge), steel guardrail (right edge), overhead sign gantries
+    const freewayDashTransforms: { x: number; z: number; angle: number }[] = [];
+    const barrierTransforms: { x: number; z: number; angle: number }[] = [];
+    const railStripTransforms: { x: number; z: number; angle: number }[] = [];
+    const gantries: { x: number; z: number; angle: number; w: number }[] = [];
+    const nowhere = () => false;
+    for (const r of CITY.roads) {
+      if (!isFreeway(r.kind)) continue;
+      for (let k = 1; k * LANE_W < r.width - 1.2; k++) {
+        const off = -r.width / 2 + 0.5 + k * LANE_W;
+        freewayDashTransforms.push(
+          ...dashesAlong(offsetPolyline(r.points, off), 3, 9, nearJunction),
+        );
+      }
+      barrierTransforms.push(
+        ...dashesAlong(
+          offsetPolyline(r.points, -r.width / 2 + 0.2),
+          6,
+          0.4,
+          nowhere,
+        ),
+      );
+      railStripTransforms.push(
+        ...dashesAlong(
+          offsetPolyline(r.points, r.width / 2 - 0.2),
+          6,
+          0.4,
+          nowhere,
+        ),
+      );
+      if (r.kind === "motorway") {
+        let acc = 500 * ((r.id % 7) / 7); // stagger gantries along the way
+        for (let i = 1; i < r.points.length; i++) {
+          const a = r.points[i - 1],
+            b = r.points[i];
+          const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+          acc += segLen;
+          if (acc < 700) continue;
+          acc = 0;
+          gantries.push({
+            x: b.x,
+            z: b.z,
+            angle: Math.atan2(b.x - a.x, b.z - a.z),
+            w: r.width,
+          });
+        }
+      }
     }
 
     // Crosswalk stripes at signal clusters (grid city: 4 cardinal approaches)
@@ -157,13 +221,149 @@ export function Roads() {
     return {
       roadGeo,
       pathGeo,
+      freewayGeo,
       junctionGeo,
       railGeo,
       bikeGeo,
       dashTransforms,
+      freewayDashTransforms,
+      barrierTransforms,
+      railStripTransforms,
+      gantries,
       crosswalkTransforms,
     };
   }, []);
+
+  /** Instanced boxes from dash-style transforms. */
+  const boxesFrom = (
+    transforms: { x: number; z: number; angle: number }[],
+    geo: THREE.BoxGeometry,
+    color: string,
+    y: number,
+    rough = 0.8,
+    metal = 0,
+  ) => {
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: rough,
+      metalness: metal,
+    });
+    const m = new THREE.InstancedMesh(geo, mat, transforms.length);
+    const mtx = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    transforms.forEach((d, i) => {
+      q.setFromAxisAngle(up, d.angle);
+      mtx.compose(
+        new THREE.Vector3(d.x, y, d.z),
+        q,
+        new THREE.Vector3(1, 1, 1),
+      );
+      m.setMatrixAt(i, mtx);
+    });
+    m.instanceMatrix.needsUpdate = true;
+    return m;
+  };
+
+  const freewayDashMesh = useMemo(
+    () =>
+      boxesFrom(
+        freewayDashTransforms,
+        new THREE.BoxGeometry(0.15, 0.02, 3.0),
+        MARKING_WHITE,
+        0.065,
+      ),
+    [freewayDashTransforms],
+  );
+  const barrierMesh = useMemo(
+    () =>
+      boxesFrom(
+        barrierTransforms,
+        new THREE.BoxGeometry(0.5, 0.9, 6.1),
+        "#8b8b90",
+        0.5,
+        0.95,
+      ),
+    [barrierTransforms],
+  );
+  const railMesh = useMemo(
+    () =>
+      boxesFrom(
+        railStripTransforms,
+        new THREE.BoxGeometry(0.14, 0.6, 6.1),
+        "#a0a3a8",
+        0.62,
+        0.45,
+        0.6,
+      ),
+    [railStripTransforms],
+  );
+
+  // Gantry posts / trusses / green sign panels
+  const { gantryPosts, gantryTrusses, gantryPanels } = useMemo(() => {
+    const mk = (geo: THREE.BufferGeometry, color: string, rough = 0.55) =>
+      new THREE.InstancedMesh(
+        geo,
+        new THREE.MeshStandardMaterial({
+          color,
+          roughness: rough,
+          metalness: 0.55,
+        }),
+        gantryCount(gantries, geo),
+      );
+    const gantryCount = (
+      gs: { w: number }[],
+      geo: THREE.BufferGeometry,
+    ): number => gs.length * (geo.type === "BoxGeometry" ? 2 : 1);
+    const posts = mk(new THREE.BoxGeometry(0.55, 7.4, 0.55), "#6f7276");
+    const trusses = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 0.8, 0.8),
+      new THREE.MeshStandardMaterial({
+        color: "#6f7276",
+        roughness: 0.55,
+        metalness: 0.55,
+      }),
+      gantries.length,
+    );
+    const panels = mk(new THREE.BoxGeometry(4.6, 2.4, 0.22), "#0a5c3f", 0.8);
+    const mtx = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    let pi = 0,
+      si = 0;
+    gantries.forEach((g, i) => {
+      q.setFromAxisAngle(up, g.angle);
+      const rx = Math.cos(g.angle),
+        rz = -Math.sin(g.angle); // right vector
+      const half = g.w / 2 + 1.2;
+      for (const s of [-1, 1]) {
+        mtx.compose(
+          new THREE.Vector3(g.x + rx * half * s, 3.7, g.z + rz * half * s),
+          q,
+          new THREE.Vector3(1, 1, 1),
+        );
+        posts.setMatrixAt(pi++, mtx);
+      }
+      mtx.compose(
+        new THREE.Vector3(g.x, 7.1, g.z),
+        q,
+        new THREE.Vector3(g.w + 3.6, 1, 1),
+      );
+      trusses.setMatrixAt(i, mtx);
+      for (const s of [-0.26, 0.26]) {
+        mtx.compose(
+          new THREE.Vector3(g.x + rx * g.w * s, 5.6, g.z + rz * g.w * s),
+          q,
+          new THREE.Vector3(1, 1, 1),
+        );
+        panels.setMatrixAt(si++, mtx);
+      }
+    });
+    posts.instanceMatrix.needsUpdate = true;
+    trusses.instanceMatrix.needsUpdate = true;
+    panels.instanceMatrix.needsUpdate = true;
+    return { gantryPosts: posts, gantryTrusses: trusses, gantryPanels: panels };
+  }, [gantries]);
 
   const dashMesh = useMemo(() => {
     const geo = new THREE.BoxGeometry(0.18, 0.02, 2.4);
@@ -238,7 +438,18 @@ export function Roads() {
           <meshStandardMaterial color={DIRT} roughness={1} />
         </mesh>
       )}
+      {freewayGeo && (
+        <mesh geometry={freewayGeo} receiveShadow>
+          <meshStandardMaterial color={FREEWAY} roughness={0.96} />
+        </mesh>
+      )}
       <primitive object={dashMesh} />
+      <primitive object={freewayDashMesh} />
+      <primitive object={barrierMesh} />
+      <primitive object={railMesh} />
+      <primitive object={gantryPosts} />
+      <primitive object={gantryTrusses} />
+      <primitive object={gantryPanels} />
       <primitive object={crosswalkMesh} />
     </group>
   );

@@ -81,7 +81,14 @@ interface Ped {
 
 const rnd = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 const walkableRoads = () =>
-  CITY.roads.filter((r) => r.kind !== "service" && r.points.length > 1);
+  CITY.roads.filter(
+    (r) =>
+      r.kind !== "service" &&
+      r.kind !== "motorway" &&
+      r.kind !== "trunk" &&
+      !r.kind.endsWith("_link") &&
+      r.points.length > 1,
+  );
 
 // Roosevelt Row roads: anything reaching north of Fillmore; the corridor
 // subset hugs Roosevelt St itself (z ~ -809) where the art walk happens.

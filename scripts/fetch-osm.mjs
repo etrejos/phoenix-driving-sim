@@ -36,6 +36,10 @@ const DISTRICTS = {
   // the ridge's north foot). The ridge itself stays south of the bbox so
   // Summit Rd and the trails never clip into the 3D peaks.
   'south-mountain': { south: 33.3500, west: -112.1000, north: 33.3820, east: -112.0080 },
+  // Freeway corridor: I-10 (Papago/Maricopa), I-17 (Black Canyon) with The
+  // Stack, SR-51 (Piestewa), Loop 202 (Red Mountain), SR-143 (Hohokam).
+  // Uses a motorway-focused query (arterials only, no buildings).
+  'freeways': { south: 33.4050, west: -112.1400, north: 33.5700, east: -111.9700 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
@@ -48,7 +52,20 @@ const OUT = join(__dirname, `../src/assets/city/${DISTRICT}.json`);
 // Origin: Central Ave & Van Buren St
 const ORIGIN = { lat: 33.4514, lon: -112.074 };
 
-const QUERY = `
+const QUERY =
+  DISTRICT === 'freeways'
+    ? `
+[out:json][timeout:120][bbox:${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east}];
+(
+  way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link)$"];
+  node["highway"="traffic_signals"];
+  node["highway"="crossing"];
+);
+out body;
+>;
+out skel qt;
+`
+    : `
 [out:json][timeout:120][bbox:${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east}];
 (
   way["highway"];
@@ -86,6 +103,10 @@ function parseMaxspeed(raw, kind) {
     }
   }
   switch (kind) {
+    case 'motorway': return 29.1; // 65 mph
+    case 'trunk': return 24.6;    // 55 mph
+    case 'motorway_link':
+    case 'trunk_link': return 13.4; // ramps ~30 mph
     case 'primary': return 15.6;
     case 'secondary': return 13.4;
     case 'tertiary': return 11.2;

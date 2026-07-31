@@ -8,6 +8,14 @@ import { dayNight } from "./dayNight";
 
 const hash01 = (n: number) => Math.abs(Math.sin(n * 91.17) * 43758.5453) % 1;
 
+/** Roads that get no street props (alleys, trails, freeways, ramps). */
+const noProps = (kind: string) =>
+  kind === "service" ||
+  kind === "path" ||
+  kind === "motorway" ||
+  kind === "trunk" ||
+  kind.endsWith("_link");
+
 // ---------- Palms ----------
 
 function palmCrownGeometry(): THREE.BufferGeometry {
@@ -27,7 +35,7 @@ export function Palms() {
   const { trunkMesh, crownMesh } = useMemo(() => {
     const spots: { x: number; z: number; s: number; rot: number }[] = [];
     for (const road of CITY.roads) {
-      if (road.kind === "service" || road.kind === "path") continue;
+      if (noProps(road.kind)) continue;
       const { left, right } = sidewalksFor(road);
       for (const side of [left, right]) {
         let acc = hash01(road.id) * 14;
@@ -215,7 +223,7 @@ export function Streetlights() {
   const { mesh, glowMesh, poolMesh, headMat, poolMat } = useMemo(() => {
     const spots: { x: number; z: number; rot: number }[] = [];
     for (const road of CITY.roads) {
-      if (road.kind === "service" || road.kind === "path") continue;
+      if (noProps(road.kind)) continue;
       const pts = road.points;
       let acc = hash01(road.id * 3) * 20;
       let side = 1;

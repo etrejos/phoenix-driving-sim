@@ -10,6 +10,7 @@ import rawScottsdale from "../assets/city/scottsdale.json";
 import rawTempe from "../assets/city/tempe.json";
 import rawPreserve from "../assets/city/preserve.json";
 import rawSouthMountain from "../assets/city/south-mountain.json";
+import rawFreeways from "../assets/city/freeways.json";
 
 export interface Vec2 {
   x: number;
@@ -165,6 +166,13 @@ function roadWidth(kind: string, lanes: number | null, oneway: number): number {
       return 5;
     case "path":
       return 2.8; // preserve trails become narrow dirt drives
+    case "motorway":
+      return 22; // 3+3 lanes + shoulders (lanes tag refines this)
+    case "trunk":
+      return 16;
+    case "motorway_link":
+    case "trunk_link":
+      return 6;
     default:
       return 8;
   }
@@ -214,6 +222,10 @@ function lanesPerDirection(
   switch (kind) {
     case "primary":
     case "secondary":
+      return 2;
+    case "motorway":
+      return 3;
+    case "trunk":
       return 2;
     default:
       return 1;
@@ -429,6 +441,7 @@ const RAW: RawCity = mergeRaw([
   rawTempe as unknown as RawCity,
   rawPreserve as unknown as RawCity,
   rawSouthMountain as unknown as RawCity,
+  rawFreeways as unknown as RawCity,
 ]);
 
 function buildModel(): CityModel {
@@ -549,8 +562,15 @@ function buildModel(): CityModel {
     "residential",
     "unclassified",
     "living_street",
-    "path", // preserve trails as drivable scenic routes (only the
-    // preserve fetch includes kind=path ways)
+    "path", // preserve trails as drivable scenic routes
+    // freeway network: carriageways + ramps
+    "motorway",
+    "trunk",
+    "motorway_link",
+    "trunk_link",
+    "primary_link",
+    "secondary_link",
+    "tertiary_link",
   ]);
 
   for (const r of data.roads) {
