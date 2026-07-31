@@ -32,6 +32,10 @@ const DISTRICTS = {
   // Phoenix Mountains Preserve: Lincoln / SRP canal (S, overlap uptown) ->
   // Sweetwater Ave (N), 32nd St (W) -> Tatum (E); Piestewa + Dreamy Draw trails
   'preserve': { south: 33.5260, west: -112.0500, north: 33.5750, east: -111.9950 },
+  // South Mountain Park: foothills + park entrance (Baseline/7th Ave S ->
+  // the ridge's north foot). The ridge itself stays south of the bbox so
+  // Summit Rd and the trails never clip into the 3D peaks.
+  'south-mountain': { south: 33.3500, west: -112.1000, north: 33.3820, east: -112.0080 },
 };
 const DISTRICT = globalThis.process.argv[2] || 'downtown-core';
 const BBOX = DISTRICTS[DISTRICT];
@@ -144,8 +148,10 @@ async function fetchOSM() {
 }
 
 const SKIP_HIGHWAY = new Set(['footway', 'path', 'steps', 'pedestrian', 'construction', 'proposed', 'cycleway', 'bridleway', 'corridor', 'elevator']);
-// The preserve fetch keeps hiking trails: they become the scenic drives.
-if (DISTRICT === 'preserve') SKIP_HIGHWAY.delete('path');
+// The preserve + south-mountain fetches keep hiking trails: they become
+// the scenic drives.
+if (DISTRICT === 'preserve' || DISTRICT === 'south-mountain')
+  SKIP_HIGHWAY.delete('path');
 
 function process(data) {
   const nodes = new Map();

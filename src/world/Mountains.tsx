@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { CITY } from "./cityModel";
 
@@ -189,6 +190,26 @@ export function Mountains() {
         color: "#86685a",
         crisp: true,
       },
+      // South Mountain range — three overlapping lobes running E-W just
+      // south of the park bbox edge (z +11288). The real crest (~z +10980)
+      // sits inside the drivable bbox, so the range is pushed ~1.3 km
+      // south to keep Summit Rd and the trails out of the rock.
+      {
+        geo: peakGeometry(-1500, 12300, 1100, 260, 1.6, 0.9, 0.15, 5.1),
+        color: "#7a5a48",
+        crisp: true,
+      },
+      {
+        // Main lobe (Mount Suppoa area) — carries the TV mast cluster
+        geo: peakGeometry(800, 12300, 1100, 300, 1.6, 0.9, -0.1, 2.6),
+        color: "#7d5c4a",
+        crisp: true,
+      },
+      {
+        geo: peakGeometry(3000, 12350, 1100, 240, 1.7, 0.9, -0.3, 9.4),
+        color: "#7a5a48",
+        crisp: true,
+      },
     ];
   }, []);
 
@@ -209,6 +230,54 @@ export function Mountains() {
             <meshBasicMaterial color={r.color} side={THREE.DoubleSide} />
           )}
         </mesh>
+      ))}
+      <SouthMountainTowers />
+    </group>
+  );
+}
+
+/** The iconic South Mountain antenna farm: three steel masts on the main
+ *  lobe summit (~y 300) with pulsing red obstruction beacons. */
+function SouthMountainTowers() {
+  const masts = useMemo(
+    () => [
+      { x: 740, z: 12290, h: 70 },
+      { x: 810, z: 12275, h: 95 },
+      { x: 880, z: 12305, h: 80 },
+    ],
+    [],
+  );
+  const beaconMat = useRef<THREE.MeshStandardMaterial>(null);
+  useFrame(({ clock }) => {
+    const m = beaconMat.current;
+    if (m) m.emissiveIntensity = 1.6 + Math.sin(clock.elapsedTime * 2.2) * 1.3;
+  });
+  return (
+    <group>
+      {masts.map((m, i) => (
+        <group key={i} position={[m.x, 0, m.z]}>
+          {/* lattice mast */}
+          <mesh position={[0, 292 + m.h / 2, 0]}>
+            <cylinderGeometry args={[0.7, 2.4, m.h, 6]} />
+            <meshStandardMaterial
+              color="#3d3a3a"
+              roughness={0.6}
+              metalness={0.6}
+              fog={false}
+            />
+          </mesh>
+          {/* red beacon at the tip */}
+          <mesh position={[0, 292 + m.h + 2.5, 0]}>
+            <sphereGeometry args={[2.2, 10, 8]} />
+            <meshStandardMaterial
+              ref={i === 0 ? beaconMat : undefined}
+              color="#5a1010"
+              emissive="#ff2020"
+              emissiveIntensity={2}
+              fog={false}
+            />
+          </mesh>
+        </group>
       ))}
     </group>
   );

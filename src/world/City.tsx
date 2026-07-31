@@ -1,6 +1,6 @@
 import { Roads } from "./Roads";
 import { Buildings } from "./Buildings";
-import { Palms, Streetlights, TrafficSignals } from "./Props";
+import { Palms, Saguaros, Streetlights, TrafficSignals } from "./Props";
 import { ParkedCars } from "./ParkedCars";
 import { FreightCrossings } from "./FreightRail";
 import { RailStations } from "./RailStations";
@@ -21,6 +21,7 @@ export function City() {
       <Roads />
       <Buildings />
       <Palms />
+      <Saguaros />
       <ParkedCars />
       <FreightCrossings />
       <RailStations />

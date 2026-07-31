@@ -103,6 +103,84 @@ export function Palms() {
   );
 }
 
+// ---------- Saguaros ----------
+
+function saguaroGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.24, 0.3, 4.4, 7);
+  trunk.translate(0, 2.2, 0);
+  parts.push(trunk.toNonIndexed());
+  const cap = new THREE.SphereGeometry(0.24, 7, 5);
+  cap.translate(0, 4.4, 0);
+  parts.push(cap.toNonIndexed());
+  // one arm: out, then up, with a rounded tip
+  const out = new THREE.CylinderGeometry(0.15, 0.17, 0.7, 6);
+  out.rotateZ(Math.PI / 2);
+  out.translate(0.58, 1.9, 0);
+  parts.push(out.toNonIndexed());
+  const up = new THREE.CylinderGeometry(0.15, 0.15, 1.5, 6);
+  up.translate(0.9, 2.6, 0);
+  parts.push(up.toNonIndexed());
+  const tip = new THREE.SphereGeometry(0.15, 6, 5);
+  tip.translate(0.9, 3.35, 0);
+  parts.push(tip.toNonIndexed());
+  return mergeGeometries(parts);
+}
+
+/** Saguaro forest along the dirt trails (South Mountain + the preserve). */
+export function Saguaros() {
+  const mesh = useMemo(() => {
+    const spots: { x: number; z: number; s: number; rot: number }[] = [];
+    for (const road of CITY.roads) {
+      if (road.kind !== "path") continue;
+      let acc = hash01(road.id * 13) * 18;
+      for (let i = 1; i < road.points.length; i++) {
+        const a = road.points[i - 1],
+          b = road.points[i];
+        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+        acc += segLen;
+        if (acc <= 30) continue;
+        acc = 0;
+        const h = hash01(road.id * 7 + i * 3);
+        if (h < 0.35) continue;
+        const side = h < 0.67 ? 1 : -1;
+        const off = 4.5 + hash01(i + road.id) * 6;
+        const ux = (b.x - a.x) / (segLen || 1),
+          uz = (b.z - a.z) / (segLen || 1);
+        spots.push({
+          x: b.x - uz * off * side,
+          z: b.z + ux * off * side,
+          s: 0.6 + hash01(i * 11 + road.id) * 0.75,
+          rot: hash01(i + road.id * 5) * Math.PI * 2,
+        });
+      }
+    }
+    const geo = saguaroGeometry();
+    const mat = new THREE.MeshStandardMaterial({
+      color: "#3e7d38",
+      roughness: 0.95,
+    });
+    const m = new THREE.InstancedMesh(geo, mat, spots.length);
+    const mtx = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    spots.forEach((p, i) => {
+      q.setFromAxisAngle(up, p.rot);
+      mtx.compose(
+        new THREE.Vector3(p.x, 0, p.z),
+        q,
+        new THREE.Vector3(p.s, p.s, p.s),
+      );
+      m.setMatrixAt(i, mtx);
+    });
+    m.instanceMatrix.needsUpdate = true;
+    m.castShadow = true;
+    return m;
+  }, []);
+
+  return <primitive object={mesh} />;
+}
+
 // ---------- Streetlights ----------
 
 function cobraPoleGeometry(): THREE.BufferGeometry {
