@@ -36,6 +36,8 @@ export interface RoadRaw {
   turnLanesForward?: string | null;
   turnLanesBackward?: string | null;
   maxspeed: number;
+  /** OSM vertical level tag (bridges/flyovers); 0 when untagged */
+  layer?: number;
   nodeIds: number[];
   points: [number, number][];
   /** first district that provided this way (provenance for cache bucketing) */
@@ -120,6 +122,8 @@ export interface Road {
   turnLanes: string | null;
   turnLanesForward: string | null;
   turnLanesBackward: string | null;
+  /** OSM vertical level tag (0 = ground) */
+  layer: number;
   width: number;
   points: Vec2[];
   nodeIds: number[];
@@ -712,6 +716,7 @@ function buildModel(): CityModel {
       turnLanes: r.turnLanes ?? null,
       turnLanesForward: r.turnLanesForward ?? null,
       turnLanesBackward: r.turnLanesBackward ?? null,
+      layer: r.layer ?? 0,
       width: roadWidth(r.kind, r.lanes, r.oneway),
       points: pts.map(([x, z]) => v(x, z)),
       nodeIds: nids,

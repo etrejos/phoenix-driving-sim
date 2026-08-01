@@ -246,6 +246,7 @@ function process(data) {
         turnLanesForward: tags['turn:lanes:forward'] || null,
         turnLanesBackward: tags['turn:lanes:backward'] || null,
         maxspeed: parseMaxspeed(tags.maxspeed, tags.highway),
+        layer: tags.layer ? parseInt(tags.layer, 10) || 0 : 0,
         nodeIds: el.nodes,
         points: pts,
       });

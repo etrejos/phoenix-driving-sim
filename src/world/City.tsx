@@ -12,6 +12,7 @@ import { Citrus } from "./Citrus";
 import { OldTownLights } from "./OldTownLights";
 import { TempeLake } from "./TempeLake";
 import { Airport } from "./Airport";
+import { StackDeck } from "./StackDeck";
 import { Streetcar } from "../traffic/Streetcar";
 import { SceneEnvironment } from "./Environment";
 
@@ -37,6 +38,7 @@ export function City() {
       <Streetcar />
       <Streetlights />
       <TrafficSignals />
+      <StackDeck />
     </group>
   );
 }
