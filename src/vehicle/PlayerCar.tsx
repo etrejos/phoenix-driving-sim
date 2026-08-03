@@ -17,6 +17,9 @@ export const playerState = {
   crashed: false,
 };
 
+/** Module-level selected-car index so sessions can restore it pre-mount. */
+export const playerCarSel = { idx: 0 };
+
 // debug/verification aid
 (window as unknown as { __player: typeof playerState }).__player = playerState;
 
@@ -39,7 +42,7 @@ interface CarDef {
   cabinZ: number;
 }
 
-const CAR_DEFS: CarDef[] = [
+export const CAR_DEFS: CarDef[] = [
   {
     name: "Coupe",
     color: "#c22f2f",
@@ -277,7 +280,7 @@ export function PlayerCar() {
   const headStrip = useRef<THREE.MeshStandardMaterial>(null);
   const tailStrip = useRef<THREE.MeshStandardMaterial>(null);
   const setSpeedMph = useSim((s) => s.setSpeedMph);
-  const [carIdx, setCarIdx] = useState(0);
+  const [carIdx, setCarIdx] = useState(playerCarSel.idx);
   const def = CAR_DEFS[carIdx];
   const defRef = useRef(def);
   defRef.current = def;
@@ -292,6 +295,7 @@ export function PlayerCar() {
       if (e.code === "KeyV") {
         setCarIdx((i) => {
           const next = (i + 1) % CAR_DEFS.length;
+          playerCarSel.idx = next;
           useSim.getState().setCarName(CAR_DEFS[next].name);
           return next;
         });
@@ -358,6 +362,7 @@ export function PlayerCar() {
         k["__padV"] = true;
         setCarIdx((i) => {
           const next = (i + 1) % CAR_DEFS.length;
+          playerCarSel.idx = next;
           useSim.getState().setCarName(CAR_DEFS[next].name);
           return next;
         });

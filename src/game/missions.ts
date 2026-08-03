@@ -82,6 +82,8 @@ export interface MissionState {
   phase: "idle" | "active" | "done" | "failed";
   def: MissionDef | null;
   checkpoints: Vec2[];
+  /** full routed lane polyline for guidance rendering */
+  route: Vec2[];
   idx: number;
   timeLeft: number;
   elapsed: number;
@@ -96,6 +98,7 @@ export const mission: MissionState = {
   phase: "idle",
   def: null,
   checkpoints: [],
+  route: [],
   idx: 0,
   timeLeft: 0,
   elapsed: 0,
@@ -379,9 +382,17 @@ export function startMission(def: MissionDef): void {
   let meters = 0;
   for (const l of path) meters += laneLength(l);
   const finish = projectOntoLane(def.dest.x, def.dest.z, goal.lane.points);
+  // flattened route polyline (dedupe seam points between lanes)
+  const route: Vec2[] = [];
+  for (const l of path)
+    for (const p of l.points) {
+      const last = route[route.length - 1];
+      if (!last || last.x !== p.x || last.z !== p.z) route.push(p);
+    }
   mission.phase = "active";
   mission.def = def;
   mission.checkpoints = sampleCheckpoints(path, meters, finish);
+  mission.route = route;
   mission.idx = 0;
   mission.pathMeters = meters;
   mission.elapsed = 0;
@@ -395,6 +406,7 @@ export function cancelMission(): void {
   mission.phase = "idle";
   mission.def = null;
   mission.checkpoints = [];
+  mission.route = [];
   bump();
 }
 

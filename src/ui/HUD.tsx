@@ -146,8 +146,48 @@ export function HUD() {
         if (dx * dx + dz * dz > R2) continue;
         ctx.fillRect(px(t.x) - 2, pz(t.z) - 2, 4, 4);
       }
-      // active mission checkpoint: pulsing gold marker
+      // active mission: remaining route polyline + pulsing checkpoint marker
       if (mission.phase === "active") {
+        const route = mission.route;
+        if (route.length > 1) {
+          // start drawing at the route point nearest the player
+          let ni = 0,
+            nd = Infinity;
+          for (let i = 0; i < route.length; i++) {
+            const dx = route[i].x - cx,
+              dz = route[i].z - cz;
+            const d = dx * dx + dz * dz;
+            if (d < nd) {
+              nd = d;
+              ni = i;
+            }
+          }
+          // dark underlay for contrast, then bright dashed gold
+          for (const [style, width] of [
+            ["rgba(10,8,6,0.8)", 4],
+            ["#ffe9b0", 2],
+          ] as const) {
+            ctx.strokeStyle = style;
+            ctx.lineWidth = width;
+            ctx.setLineDash(width === 2 ? [5, 4] : []);
+            ctx.beginPath();
+            let pen = false;
+            for (let i = ni; i < route.length; i++) {
+              const dx = route[i].x - cx,
+                dz = route[i].z - cz;
+              if (dx * dx + dz * dz > R2) {
+                pen = false;
+                continue;
+              }
+              if (!pen) {
+                ctx.moveTo(px(route[i].x), pz(route[i].z));
+                pen = true;
+              } else ctx.lineTo(px(route[i].x), pz(route[i].z));
+            }
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
         const cp = mission.checkpoints[mission.idx];
         if (cp) {
           const dx = cp.x - cx,
@@ -258,8 +298,27 @@ export function HUD() {
       ctx.fillStyle = "#19b5b8";
       for (const t of trafficState.trains)
         ctx.fillRect(px(t.x) - 2, pz(t.z) - 2, 4, 4);
-      // active mission checkpoint
+      // active mission: route polyline + checkpoint
       if (mission.phase === "active") {
+        const route = mission.route;
+        if (route.length > 1) {
+          for (const [style, width, dash] of [
+            ["rgba(10,8,6,0.85)", 5, []],
+            ["#ffe9b0", 2.5, [10, 7]],
+          ] as const) {
+            ctx.strokeStyle = style;
+            ctx.lineWidth = width;
+            ctx.setLineDash(dash);
+            ctx.beginPath();
+            route.forEach((p, i) =>
+              i === 0
+                ? ctx.moveTo(px(p.x), pz(p.z))
+                : ctx.lineTo(px(p.x), pz(p.z)),
+            );
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
         const cp = mission.checkpoints[mission.idx];
         if (cp) {
           const pulse = 5 + Math.sin(performance.now() / 180) * 2;
