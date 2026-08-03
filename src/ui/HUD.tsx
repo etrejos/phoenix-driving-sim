@@ -18,8 +18,10 @@ import { streetAt } from "../world/streetNames";
 import {
   bestTime,
   cancelMission,
+  ESCAPE_CLEAR_S,
   mission,
   nextMissionDef,
+  startEscape,
   startNextMission,
   useMissionVersion,
 } from "../game/missions";
@@ -51,6 +53,7 @@ export function HUD() {
       if (e.code === "KeyN") setBigMap((v) => !v);
       if (e.code === "Escape") setBigMap(false);
       if (e.code === "KeyG") startNextMission();
+      if (e.code === "KeyP") startEscape();
       if (e.code === "KeyX") cancelMission();
     };
     window.addEventListener("keydown", onKey);
@@ -396,6 +399,21 @@ export function HUD() {
           </div>
         </div>
       )}
+      {mission.phase === "active" && mission.mode === "escape" && (
+        <div className="hud-mission">
+          <div className="title">escape the heat</div>
+          <div className="row">
+            <span>
+              {mission.escapeClear > 0.05
+                ? `clear ${mission.escapeClear.toFixed(1)}/${ESCAPE_CLEAR_S}s`
+                : "break line of pursuit"}
+            </span>
+            <span className={mission.timeLeft < 15 ? "time low" : "time"}>
+              {mission.timeLeft.toFixed(0)}s
+            </span>
+          </div>
+        </div>
+      )}
       {(mission.phase === "done" || mission.phase === "failed") && (
         <div
           className={
@@ -405,12 +423,13 @@ export function HUD() {
           {mission.phase === "done" ? "✓ " : "✗ "}
           {mission.message}
           {mission.phase === "done" &&
-            mission.def &&
-            bestTime(mission.def.id) !== null && (
-              <span className="best">
-                best {bestTime(mission.def.id)!.toFixed(1)}s
-              </span>
-            )}
+            (() => {
+              const id = mission.def ? mission.def.id : "escape-challenge";
+              const bt = bestTime(id);
+              return bt !== null ? (
+                <span className="best">best {bt.toFixed(1)}s</span>
+              ) : null;
+            })()}
         </div>
       )}
       <div className="hud-clock">
@@ -444,6 +463,12 @@ export function HUD() {
           <b>G</b> gig{" "}
           {mission.phase === "idle" && (
             <span className="next-gig">— next: {nextMissionDef().name}</span>
+          )}
+          {mission.mode === "gig" && mission.phase !== "active" && (
+            <span className="next-gig">
+              {"  "}
+              <b>P</b> pursuit escape
+            </span>
           )}
           {mission.phase === "active" && (
             <span className="next-gig">

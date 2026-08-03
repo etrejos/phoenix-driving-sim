@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { CITY, type Lane, type Vec2 } from "../world/cityModel";
 import { playerState } from "../vehicle/PlayerCar";
+import { wanted } from "../traffic/wanted";
+import { emergencyUnits } from "../traffic/Emergency";
 
 // ---------------------------------------------------------------------------
 // Gigs: point-to-point checkpoint runs routed over the live lane graph.
@@ -80,6 +82,8 @@ export const MISSIONS: MissionDef[] = [
 
 export interface MissionState {
   phase: "idle" | "active" | "done" | "failed";
+  /** gig = checkpoint run; escape = lose the 3-star pursuit in time */
+  mode: "gig" | "escape";
   def: MissionDef | null;
   checkpoints: Vec2[];
   /** full routed lane polyline for guidance rendering */
@@ -88,6 +92,10 @@ export interface MissionState {
   timeLeft: number;
   elapsed: number;
   pathMeters: number;
+  /** escape mode: consecutive seconds with no unit within ESCAPE_CLEAR_R */
+  escapeClear: number;
+  /** escape mode: wanted.citations baseline at challenge start */
+  escapeCites: number;
   /** performance.now() stamp of the last done/failed transition */
   settledAt: number;
   message: string;
@@ -96,6 +104,7 @@ export interface MissionState {
 
 export const mission: MissionState = {
   phase: "idle",
+  mode: "gig",
   def: null,
   checkpoints: [],
   route: [],
@@ -103,6 +112,8 @@ export const mission: MissionState = {
   timeLeft: 0,
   elapsed: 0,
   pathMeters: 0,
+  escapeClear: 0,
+  escapeCites: 0,
   settledAt: 0,
   message: "",
   v: 0,
@@ -390,6 +401,7 @@ export function startMission(def: MissionDef): void {
       if (!last || last.x !== p.x || last.z !== p.z) route.push(p);
     }
   mission.phase = "active";
+  mission.mode = "gig";
   mission.def = def;
   mission.checkpoints = sampleCheckpoints(path, meters, finish);
   mission.route = route;
@@ -401,8 +413,72 @@ export function startMission(def: MissionDef): void {
   bump();
 }
 
+// ---------- escape challenge (P): spawn at 3 stars, break the pursuit ----------
+export const ESCAPE_LIMIT = 90; // s on the clock
+export const ESCAPE_CLEAR_R = 130; // m — no unit this close...
+export const ESCAPE_CLEAR_S = 6; // ...for this many consecutive seconds
+
+export function startEscape(): void {
+  if (mission.phase === "active") return;
+  mission.mode = "escape";
+  mission.phase = "active";
+  mission.def = null;
+  mission.checkpoints = [];
+  mission.route = [];
+  mission.idx = 0;
+  mission.elapsed = 0;
+  mission.timeLeft = ESCAPE_LIMIT;
+  mission.escapeClear = 0;
+  mission.escapeCites = wanted.citations;
+  mission.message = "";
+  wanted.level = 3;
+  wanted.decayT = 9999; // no natural cool-off while the challenge runs
+  bump();
+}
+
+function settleEscape(phase: "done" | "failed", message: string): void {
+  mission.phase = phase;
+  mission.message = message;
+  mission.settledAt = performance.now();
+  wanted.decayT = 28;
+  if (phase === "done") {
+    wanted.level = 0;
+    recordBest("escape-challenge", mission.elapsed);
+  }
+  bump();
+}
+
+function updateEscape(dt: number): void {
+  mission.elapsed += dt;
+  mission.timeLeft -= dt;
+  // busted: a unit got close enough to write a citation
+  if (wanted.citations > mission.escapeCites) {
+    settleEscape("failed", "busted — cited at 3 stars");
+    return;
+  }
+  if (mission.timeLeft <= 0) {
+    mission.timeLeft = 0;
+    settleEscape("failed", "the cordon closed in");
+    return;
+  }
+  let nearest = Infinity;
+  for (const u of emergencyUnits) {
+    const dx = u.pos.x - playerState.pos.x,
+      dz = u.pos.z - playerState.pos.z;
+    const d = dx * dx + dz * dz;
+    if (d < nearest) nearest = d;
+  }
+  nearest = Math.sqrt(nearest);
+  if (nearest > ESCAPE_CLEAR_R) mission.escapeClear += dt;
+  else mission.escapeClear = 0;
+  if (mission.escapeClear >= ESCAPE_CLEAR_S)
+    settleEscape("done", `shook the heat — ${mission.elapsed.toFixed(1)}s`);
+}
+
 export function cancelMission(): void {
   if (mission.phase !== "active") return;
+  if (mission.mode === "escape") wanted.decayT = 28;
+  mission.mode = "gig";
   mission.phase = "idle";
   mission.def = null;
   mission.checkpoints = [];
@@ -414,7 +490,12 @@ const CHECKPOINT_R = 16;
 
 /** Per-frame advance; called from MissionLayer's useFrame. */
 export function updateMission(dt: number): void {
-  if (mission.phase !== "active" || !mission.def) return;
+  if (mission.phase !== "active") return;
+  if (mission.mode === "escape") {
+    updateEscape(dt);
+    return;
+  }
+  if (!mission.def) return;
   mission.elapsed += dt;
   mission.timeLeft -= dt;
   if (mission.timeLeft <= 0) {
