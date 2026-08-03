@@ -15,6 +15,14 @@ import { weather } from "../world/weather";
 import { wanted } from "../traffic/wanted";
 import { replay } from "../vehicle/ReplayGhost";
 import { streetAt } from "../world/streetNames";
+import {
+  bestTime,
+  cancelMission,
+  mission,
+  nextMissionDef,
+  startNextMission,
+  useMissionVersion,
+} from "../game/missions";
 
 export function HUD() {
   const speed = useSim((s) => s.speedMph);
@@ -35,12 +43,15 @@ export function HUD() {
   const [bigMap, setBigMap] = useState(false);
   const bigMapRef = useRef<HTMLCanvasElement>(null);
   useCityVersion(); // re-render as districts stream in
+  useMissionVersion(); // re-render on mission transitions
 
   // N toggles the full-metro map; Esc closes
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code === "KeyN") setBigMap((v) => !v);
       if (e.code === "Escape") setBigMap(false);
+      if (e.code === "KeyG") startNextMission();
+      if (e.code === "KeyX") cancelMission();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -135,6 +146,26 @@ export function HUD() {
         if (dx * dx + dz * dz > R2) continue;
         ctx.fillRect(px(t.x) - 2, pz(t.z) - 2, 4, 4);
       }
+      // active mission checkpoint: pulsing gold marker
+      if (mission.phase === "active") {
+        const cp = mission.checkpoints[mission.idx];
+        if (cp) {
+          const dx = cp.x - cx,
+            dz = cp.z - cz;
+          if (dx * dx + dz * dz <= R2) {
+            const pulse = 3 + Math.sin(performance.now() / 180) * 1.2;
+            ctx.fillStyle = "#ffc24d";
+            ctx.beginPath();
+            ctx.arc(px(cp.x), pz(cp.z), pulse, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "rgba(255,194,77,0.5)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(px(cp.x), pz(cp.z), pulse + 3.5, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      }
       // player arrow (map center)
       ctx.save();
       ctx.translate(W / 2, H / 2);
@@ -227,6 +258,17 @@ export function HUD() {
       ctx.fillStyle = "#19b5b8";
       for (const t of trafficState.trains)
         ctx.fillRect(px(t.x) - 2, pz(t.z) - 2, 4, 4);
+      // active mission checkpoint
+      if (mission.phase === "active") {
+        const cp = mission.checkpoints[mission.idx];
+        if (cp) {
+          const pulse = 5 + Math.sin(performance.now() / 180) * 2;
+          ctx.fillStyle = "#ffc24d";
+          ctx.beginPath();
+          ctx.arc(px(cp.x), pz(cp.z), pulse, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
       // player arrow
       ctx.save();
       ctx.translate(px(playerState.pos.x), pz(playerState.pos.z));
@@ -269,6 +311,49 @@ export function HUD() {
       {replaying && <div className="hud-replay">▶ replay</div>}
       {friday && <div className="hud-friday">first friday · roosevelt row</div>}
       {citation && <div className="hud-citation">citation issued — $250</div>}
+      {mission.phase === "active" && mission.def && (
+        <div className="hud-mission">
+          <div className="title">
+            {mission.def.name} → {mission.def.destLabel}
+          </div>
+          <div className="row">
+            <span>
+              checkpoint {mission.idx + 1}/{mission.checkpoints.length}
+            </span>
+            <span>
+              {mission.checkpoints[mission.idx]
+                ? Math.round(
+                    Math.hypot(
+                      playerState.pos.x - mission.checkpoints[mission.idx].x,
+                      playerState.pos.z - mission.checkpoints[mission.idx].z,
+                    ),
+                  )
+                : 0}
+              m
+            </span>
+            <span className={mission.timeLeft < 10 ? "time low" : "time"}>
+              {mission.timeLeft.toFixed(0)}s
+            </span>
+          </div>
+        </div>
+      )}
+      {(mission.phase === "done" || mission.phase === "failed") && (
+        <div
+          className={
+            mission.phase === "done" ? "hud-mission-done" : "hud-mission-fail"
+          }
+        >
+          {mission.phase === "done" ? "✓ " : "✗ "}
+          {mission.message}
+          {mission.phase === "done" &&
+            mission.def &&
+            bestTime(mission.def.id) !== null && (
+              <span className="best">
+                best {bestTime(mission.def.id)!.toFixed(1)}s
+              </span>
+            )}
+        </div>
+      )}
       <div className="hud-clock">
         {clock}
         {timeSpeed === 1 && <span> ▸▸</span>}
@@ -295,6 +380,17 @@ export function HUD() {
           <b>C</b> camera &nbsp; <b>V</b> car &nbsp; <b>M</b> sound{" "}
           {muted ? "off" : "on"} &nbsp; <b>N</b> map &nbsp; <b>T</b> time &nbsp;{" "}
           <b>R</b> replay <b>F</b> first friday
+        </div>
+        <div>
+          <b>G</b> gig{" "}
+          {mission.phase === "idle" && (
+            <span className="next-gig">— next: {nextMissionDef().name}</span>
+          )}
+          {mission.phase === "active" && (
+            <span className="next-gig">
+              &nbsp; <b>X</b> abandon
+            </span>
+          )}
         </div>
       </div>
       {bigMap && (

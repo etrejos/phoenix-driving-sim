@@ -143,6 +143,71 @@ canvas { display: block; }
   text-shadow: 0 1px 4px rgba(0,0,0,0.8);
 }
 
+.hud-mission {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  background: rgba(14,11,9,0.82);
+  padding: 8px 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(255,194,77,0.35);
+  text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+  pointer-events: none;
+}
+
+.hud-mission .title {
+  font-size: 13px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #ffc24d;
+}
+
+.hud-mission .row {
+  display: flex;
+  gap: 16px;
+  justify-content: center;
+  margin-top: 4px;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: #e8dfc8;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-mission .row .time.low {
+  color: #ff5940;
+  font-weight: 700;
+}
+
+.hud-mission-done,
+.hud-mission-fail {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 17px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  padding: 10px 22px;
+  border-radius: 4px;
+  background: rgba(14,11,9,0.85);
+  text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+}
+
+.hud-mission-done { color: #7dd87d; }
+.hud-mission-fail { color: #ff5940; }
+
+.hud-mission-done .best {
+  margin-left: 14px;
+  font-size: 13px;
+  color: #ffc24d;
+}
+
+.hud-controls .next-gig {
+  color: #b8ab8f;
+}
+
 .hud-controls {
   position: absolute;
   left: 24px;

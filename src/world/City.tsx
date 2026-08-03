@@ -13,6 +13,7 @@ import { OldTownLights } from "./OldTownLights";
 import { TempeLake } from "./TempeLake";
 import { Airport } from "./Airport";
 import { StackDeck } from "./StackDeck";
+import { MissionLayer } from "../game/MissionLayer";
 import { Streetcar } from "../traffic/Streetcar";
 import { SceneEnvironment } from "./Environment";
 
@@ -39,6 +40,7 @@ export function City() {
       <Streetlights />
       <TrafficSignals />
       <StackDeck />
+      <MissionLayer />
     </group>
   );
 }
