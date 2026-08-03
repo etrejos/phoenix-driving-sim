@@ -1,4 +1,5 @@
 import { useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
   CITY,
@@ -7,6 +8,7 @@ import {
   type BuildingRaw,
 } from "./cityModel";
 import { mergeGeometries } from "./geometry";
+import { dayNight } from "./dayNight";
 
 // Phoenix palette: sand stucco, warm beige, brick, modern gray, downtown glass
 const BUCKETS = [
@@ -20,6 +22,65 @@ const BUCKETS = [
   { color: "#7a4034", roughness: 0.85, metalness: 0.02 }, // historic brick
 ];
 const ROOF_COLOR = "#4e4a46";
+
+// --- Night window lights ----------------------------------------------------
+// Procedural emissive windows injected into the bucket materials: world-space
+// grid on vertical faces, per-cell hash decides lit/dark + warm/cool. No UVs
+// or extra geometry; one shared uniform ramps with dayNight.night.
+const windowNight = { value: 0 };
+
+function injectWindowLights(mat: THREE.MeshStandardMaterial): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWinNight = windowNight;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nvarying vec3 vWinWorld;\nvarying vec3 vWinNormal;",
+      )
+      .replace(
+        "#include <beginnormal_vertex>",
+        "#include <beginnormal_vertex>\nvWinNormal = normalize(mat3(modelMatrix) * objectNormal);",
+      )
+      .replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvWinWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+varying vec3 vWinWorld;
+varying vec3 vWinNormal;
+uniform float uWinNight;
+float winHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+{
+  vec3 wn = normalize(vWinNormal);
+  if (uWinNight > 0.01 && abs(wn.y) < 0.5 && vWinWorld.y > 4.5) {
+    // u runs along the wall, v up it; cell size ~ window bay
+    vec2 tang = normalize(vec2(-wn.z, wn.x));
+    float u = dot(vWinWorld.xz, tang);
+    float fu = fract(u / 2.6);
+    float fv = fract(vWinWorld.y / 3.1);
+    if (fu > 0.22 && fu < 0.78 && fv > 0.28 && fv < 0.72) {
+      // wall-plane offset so parallel walls of one building don't mirror
+      float planeOff = floor(dot(vWinWorld.xz, wn.xz) / 5.0) * 17.31;
+      vec2 cell = vec2(floor(u / 2.6), floor(vWinWorld.y / 3.1)) + planeOff;
+      float h = winHash(cell);
+      if (h < 0.38) {
+        float warm = step(0.25, winHash(cell + 19.7));
+        vec3 winColor = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.82, 0.55), warm);
+        totalEmissiveRadiance += winColor * (0.35 + winHash(cell + 7.3) * 0.65) * uWinNight * 0.55;
+      }
+    }
+  }
+}`,
+      );
+  };
+}
 
 const shoelace = (fp: [number, number][]): number => {
   let a = 0;
@@ -519,6 +580,9 @@ interface DistrictGroup {
 export function Buildings() {
   const cv = useCityVersion();
   const groupCache = useRef(new Map<string, DistrictGroup>());
+  useFrame(() => {
+    windowNight.value = dayNight.night;
+  });
   const {
     bucketMeshes,
     roofMeshes,
@@ -657,6 +721,7 @@ export function Buildings() {
           metalness: BUCKETS[i].metalness,
           side: THREE.DoubleSide,
         });
+        injectWindowLights(mat);
         const mesh = new THREE.Mesh(merged, mat);
         mesh.castShadow = true;
         mesh.receiveShadow = true;

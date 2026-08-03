@@ -422,7 +422,7 @@ export function PlayerCar() {
     const n = dayNight.night;
     if (headStrip.current) headStrip.current.emissiveIntensity = 0.3 + n * 2.6;
     if (tailStrip.current) tailStrip.current.emissiveIntensity = 0.25 + n * 2.0;
-    for (const { s } of headLamps) s.intensity = n * 550;
+    for (const { s } of headLamps) s.intensity = n * 320;
 
     // world bounds
     const B = CITY.bounds;

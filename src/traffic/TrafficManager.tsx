@@ -122,6 +122,42 @@ const trafficHeadMat = new THREE.MeshStandardMaterial({
   emissive: "#fff2c0",
   emissiveIntensity: 0.3,
 });
+
+// --- Fake headlight pools ---------------------------------------------------
+// Real spotlights per car are too expensive; a single instanced mesh of
+// additive radial-gradient quads thrown ahead of each active car reads as
+// headlight throw on the asphalt at night.
+const POOL_CAPACITY = 64;
+let poolTexture: THREE.CanvasTexture | null = null;
+function getPoolTexture(): THREE.CanvasTexture {
+  if (poolTexture) return poolTexture;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 128;
+  const g = cv.getContext("2d")!;
+  // asymmetric: bright end forward (texture +v maps to quad +z/forward),
+  // quick fade toward the car so no bright disc sits under the bumper
+  const grad = g.createRadialGradient(64, 34, 4, 64, 40, 66);
+  grad.addColorStop(0, "rgba(255,238,196,0.5)");
+  grad.addColorStop(0.5, "rgba(255,238,196,0.16)");
+  grad.addColorStop(1, "rgba(255,238,196,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  // cut the near edge (under the car) to zero
+  const fade = g.createLinearGradient(0, 128, 0, 78);
+  fade.addColorStop(0, "rgba(0,0,0,1)");
+  fade.addColorStop(1, "rgba(0,0,0,0)");
+  g.globalCompositeOperation = "destination-out";
+  g.fillStyle = fade;
+  g.fillRect(0, 0, 128, 128);
+  poolTexture = new THREE.CanvasTexture(cv);
+  return poolTexture;
+}
+const _poolM = new THREE.Matrix4();
+const _poolQ = new THREE.Quaternion();
+const _poolV = new THREE.Vector3();
+const _poolS = new THREE.Vector3();
+const _poolAxis = new THREE.Vector3(0, 1, 0);
+const _poolColor = new THREE.Color();
 const trafficTailMat = new THREE.MeshStandardMaterial({
   color: "#5a1010",
   emissive: "#cc1a1a",
@@ -345,6 +381,24 @@ function buildBusGroup(
 
 export function TrafficManager() {
   const cars = useRef<CarEntity[]>([]);
+  const poolsRef = useRef<THREE.InstancedMesh>(null);
+  const poolGeo = useMemo(() => {
+    const g = new THREE.PlaneGeometry(7, 10);
+    g.rotateX(-Math.PI / 2); // lie flat on XZ, +z = forward stretch
+    g.translate(0, 0, 3); // pivot at the car nose: quad extends ahead
+    return g;
+  }, []);
+  const poolMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: getPoolTexture(),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    [],
+  );
 
   const geos = useMemo(() => {
     const wheel = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 10);
@@ -594,6 +648,39 @@ export function TrafficManager() {
     trafficHeadMat.emissiveIntensity = 0.3 + n * 2.4;
     trafficTailMat.emissiveIntensity = 0.5 + n * 1.7;
 
+    // headlight pools on the asphalt ahead of each active car
+    const pools = poolsRef.current;
+    if (pools) {
+      pools.visible = n > 0.2;
+      if (pools.visible) {
+        let i = 0;
+        for (const c of active) {
+          if (i >= POOL_CAPACITY) break;
+          const fx = Math.sin(c.agent.heading),
+            fz = Math.cos(c.agent.heading);
+          const stretch = 0.8 + Math.min(1.2, c.agent.speed * 0.05);
+          _poolQ.setFromAxisAngle(_poolAxis, c.agent.heading);
+          _poolV.set(
+            c.agent.pos.x + fx * (c.bus ? 3.4 : c.truck ? 3.0 : 2.1),
+            0.07,
+            c.agent.pos.z + fz * (c.bus ? 3.4 : c.truck ? 3.0 : 2.1),
+          );
+          _poolS.set(1, 1, stretch);
+          _poolM.compose(_poolV, _poolQ, _poolS);
+          pools.setMatrixAt(i, _poolM);
+          // queued cars stack additively at signals — dim stopped pools so a
+          // red-light queue doesn't saturate to white
+          const dim = c.agent.speed < 1.5 ? 0.4 : 1;
+          pools.setColorAt(i, _poolColor.setScalar(dim));
+          i++;
+        }
+        pools.count = i;
+        pools.instanceMatrix.needsUpdate = true;
+        if (pools.instanceColor) pools.instanceColor.needsUpdate = true;
+        poolMat.opacity = 0.15 * n;
+      }
+    }
+
     trafficState.cars.length = active.length;
     let leftYielding = 0,
       leftPending = 0;
@@ -617,6 +704,11 @@ export function TrafficManager() {
       {entities.map((e, i) => (
         <primitive key={i} object={e.group} />
       ))}
+      <instancedMesh
+        ref={poolsRef}
+        args={[poolGeo, poolMat, POOL_CAPACITY]}
+        frustumCulled={false}
+      />
     </group>
   );
 }
