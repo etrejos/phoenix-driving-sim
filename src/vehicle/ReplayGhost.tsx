@@ -7,6 +7,7 @@ interface Sample {
   t: number; // seconds since recording started
   x: number;
   z: number;
+  y: number;
   h: number;
 }
 
@@ -89,6 +90,7 @@ export function ReplayGhost() {
         t: replay.clock,
         x: playerState.pos.x,
         z: playerState.pos.z,
+        y: playerState.pos.y,
         h: playerState.heading,
       });
       if (replay.buf.length > MAX_SAMPLES) replay.buf.shift();
@@ -117,7 +119,7 @@ export function ReplayGhost() {
     const f = THREE.MathUtils.clamp((replay.playT - a.t) / span, 0, 1);
     g.position.set(
       THREE.MathUtils.lerp(a.x, b.x, f),
-      0,
+      THREE.MathUtils.lerp(a.y, b.y, f),
       THREE.MathUtils.lerp(a.z, b.z, f),
     );
     // shortest-path heading lerp

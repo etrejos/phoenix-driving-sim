@@ -14,6 +14,7 @@ import { CITY, getCityVersion, type Lane } from "../world/cityModel";
 import { emergencyUnits } from "./Emergency";
 import { playerState } from "../vehicle/PlayerCar";
 import { dayNight } from "../world/dayNight";
+import { deckInfoAt } from "../world/elevation";
 
 const CAR_COUNT = 40;
 const COMMUTER_COUNT = 8;
@@ -39,6 +40,8 @@ interface CarEntity {
   bus: boolean;
   /** ambient freeway commuter: lives on motorway/trunk lanes */
   freeway: boolean;
+  /** smoothed render elevation (deck capture like the player) */
+  y: number;
 }
 
 /** Box-truck fleet colors (delivery/freight). */
@@ -455,6 +458,7 @@ export function TrafficManager() {
           truck,
           bus: false,
           freeway: false,
+          y: 0,
         });
         continue;
       }
@@ -468,6 +472,7 @@ export function TrafficManager() {
         truck,
         bus: false,
         freeway: false,
+        y: 0,
       });
     }
     // Valley Metro buses: restricted to the Midtown Central Ave bus lanes
@@ -496,6 +501,7 @@ export function TrafficManager() {
         truck: false,
         bus: true,
         freeway: false,
+        y: 0,
       });
     }
     // Ambient freeway commuters: seat on motorway lanes once the freeways
@@ -525,6 +531,7 @@ export function TrafficManager() {
         truck: false,
         bus: false,
         freeway: true,
+        y: 0,
       });
     }
     cars.current = arr;
@@ -633,7 +640,11 @@ export function TrafficManager() {
         c.agent.changeT = 8 + Math.random() * 14;
         if (!c.bus) tryLaneChange(c.agent, allAgents);
       }
-      c.group.position.set(c.agent.pos.x, 0, c.agent.pos.z);
+      // follow elevated deck surfaces (Stack): capture window like the player
+      const dk = deckInfoAt(c.agent.pos.x, c.agent.pos.z, c.y);
+      const ty = dk ? dk.y : 0;
+      c.y += THREE.MathUtils.clamp(ty - c.y, -dt * 20, dt * 14);
+      c.group.position.set(c.agent.pos.x, c.y, c.agent.pos.z);
       c.group.rotation.y = c.agent.heading;
     });
 

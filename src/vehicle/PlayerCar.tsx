@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { CITY, findSpawn, type BuildingRaw } from "../world/cityModel";
+import { deckInfoAt } from "../world/elevation";
 import { useSim } from "../state/store";
 import { dayNight } from "../world/dayNight";
 
@@ -429,12 +430,44 @@ export function PlayerCar() {
     p.pos.x = Math.max(B.minX, Math.min(B.maxX, p.pos.x));
     p.pos.z = Math.max(B.minZ, Math.min(B.maxZ, p.pos.z));
 
+    // elevated decks (the Stack): capture onto ramps, follow the deck
+    // surface, hold the Jersey barriers while elevated, fall back to grade
+    // when leaving the span sideways
+    const dk = deckInfoAt(p.pos.x, p.pos.z, p.pos.y);
+    const targetY = dk ? dk.y : 0;
+    p.pos.y += THREE.MathUtils.clamp(targetY - p.pos.y, -dt * 22, dt * 16);
+    if (dk && dk.y > 2.5 && dk.dist > dk.half - 0.75) {
+      const over = dk.dist - (dk.half - 0.75);
+      p.pos.x -= dk.nx * over;
+      p.pos.z -= dk.nz * over;
+      const vn = p.vel.x * dk.nx + p.vel.z * dk.nz;
+      if (vn > 0) {
+        p.vel.x -= dk.nx * vn;
+        p.vel.z -= dk.nz * vn;
+        if (vn > 9 && !prevCrash.current) engine.crash();
+        p.crashed = p.crashed || vn > 9;
+      }
+    }
+
     p.speed = p.vel.x * fwdX + p.vel.z * fwdZ;
 
     // apply to mesh
     if (group.current) {
-      group.current.position.set(p.pos.x, 0, p.pos.z);
+      group.current.position.set(p.pos.x, p.pos.y, p.pos.z);
       group.current.rotation.y = p.heading;
+      // pitch with the deck slope (sample the surface a car-length ahead)
+      let pitch = 0;
+      if (dk || p.pos.y > 0.2) {
+        const ahead = deckInfoAt(
+          p.pos.x + fwdX * 2.4,
+          p.pos.z + fwdZ * 2.4,
+          p.pos.y,
+        );
+        pitch =
+          Math.atan2((ahead ? ahead.y : 0) - p.pos.y, 2.4) *
+          (p.speed >= 0 ? 1 : -1);
+      }
+      group.current.rotation.x = -THREE.MathUtils.clamp(pitch, -0.3, 0.3);
       const lean = THREE.MathUtils.clamp(
         p.steer * Math.abs(p.speed) * 0.006,
         -0.05,

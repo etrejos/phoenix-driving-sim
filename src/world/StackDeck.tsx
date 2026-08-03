@@ -2,16 +2,15 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { CITY, roadsNear, useCityVersion, type Vec2 } from "./cityModel";
 import { mergeGeometries } from "./geometry";
+import { elevatedSpans, STACK } from "./elevation";
 
 // The Stack: the 4-level I-10 × Loop 202 (Red Mountain) stack at ~(3500,-800)
 // — the only layer≤4 interchange in the fetched network (layer tags from OSM).
-export const STACK = { x0: 2600, x1: 4400, z0: -1900, z1: 300 };
-const LEVEL_H = 5.6; // deck height per OSM layer level
+// Elevated-span data (profiles, widths) lives in ./elevation and is shared
+// with the driving physics so the rendered deck IS the drivable surface.
 const DECK_T = 1.1; // slab thickness
 const BARRIER_H = 0.85; // Jersey barrier on deck edges
 const PYLON_STEP = 42; // column spacing under elevated spans
-
-const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
 /** Distance from (x,z) to a polyline. */
 function polyDist(x: number, z: number, pts: Vec2[]): number {
@@ -34,27 +33,6 @@ function polyDist(x: number, z: number, pts: Vec2[]): number {
     if (d < best) best = d;
   }
   return Math.sqrt(best);
-}
-
-/** Per-point elevation along the way: plateau at layer height, smooth ramps
- *  back to ground at both ends (ways only carry the layer tag of their
- *  highest span, so the ends always return to grade). */
-function elevationProfile(pts: Vec2[], layer: number) {
-  const cum = [0];
-  for (let i = 1; i < pts.length; i++)
-    cum.push(
-      cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z),
-    );
-  const total = cum[cum.length - 1] || 1;
-  // long ramps plateau across the middle; short ways are mostly slope
-  const ramp = Math.min(0.24, 110 / total);
-  const target = layer * LEVEL_H;
-  const ys = cum.map((s) => {
-    const t = s / total;
-    const k = Math.min(Math.min(1, t / ramp), Math.min(1, (1 - t) / ramp));
-    return target * smoothstep(Math.max(0, k));
-  });
-  return { ys, cum };
 }
 
 /** Triangle strip between two edges, each defined by lateral offset from the
@@ -132,40 +110,27 @@ function buildStack(): StackData {
   const barrierParts: THREE.BufferGeometry[] = [];
   const pylons: StackData["pylons"] = [];
   const caps: StackData["caps"] = [];
-  for (const r of CITY.roads) {
-    if (r.layer < 1) continue;
-    if (
-      r.kind !== "motorway" &&
-      r.kind !== "trunk" &&
-      !r.kind.endsWith("_link")
-    )
-      continue;
-    if (
-      !r.points.some(
-        (p) =>
-          p.x > STACK.x0 && p.x < STACK.x1 && p.z > STACK.z0 && p.z < STACK.z1,
-      )
-    )
-      continue;
-    const { ys, cum } = elevationProfile(r.points, r.layer);
-    const half = r.width / 2;
-    deckParts.push(deckGeometry(r.points, ys, half));
+  for (const s of elevatedSpans()) {
+    const { pts, ys, cum, half } = s;
+    deckParts.push(deckGeometry(pts, ys, half));
     const bi = half - 0.28;
-    barrierParts.push(stripGeometry(r.points, ys, bi, 0, bi, BARRIER_H));
-    barrierParts.push(stripGeometry(r.points, ys, -bi, 0, -bi, BARRIER_H));
+    barrierParts.push(stripGeometry(pts, ys, bi, 0, bi, BARRIER_H));
+    barrierParts.push(stripGeometry(pts, ys, -bi, 0, -bi, BARRIER_H));
     // columns + bent caps under the elevated portion — skip where a ground
     // road runs underneath (columns would sprout through the drivable ribbon)
     let next = PYLON_STEP / 2;
-    for (let i = 1; i < r.points.length; i++) {
+    for (let i = 1; i < pts.length; i++) {
       if (cum[i] < next) continue;
       next += PYLON_STEP;
       const y = ys[i];
       if (y < 3) continue;
-      const p = r.points[i];
-      const a = r.points[i - 1];
+      const p = pts[i];
+      const a = pts[i - 1];
       if (
         roadsNear(p.x, p.z, 24).some(
-          (g) => g.layer < 1 && polyDist(p.x, p.z, g.points) < g.width / 2 + 4,
+          (g) =>
+            (g.layer ?? 0) < 1 &&
+            polyDist(p.x, p.z, g.points) < g.width / 2 + 4,
         )
       )
         continue;
@@ -175,7 +140,7 @@ function buildStack(): StackData {
         z: p.z,
         y: Math.max(2, y - DECK_T),
         angle: Math.atan2(p.x - a.x, p.z - a.z),
-        w: r.width + 1.6,
+        w: half * 2 + 1.6,
       });
     }
   }
