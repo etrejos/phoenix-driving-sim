@@ -27,11 +27,84 @@ export const replay = {
 const MAX_SAMPLES = 15 * 180; // 15 Hz, 3 minutes
 const SAMPLE_DT = 1 / 15;
 
-function buildGhost(): THREE.Group {
+// ---------------------------------------------------------------------------
+// Race ghost: when a gig finishes with a best time, the run's slice of the
+// replay buffer becomes that gig's best-line trace. Retries replay it as a
+// gold ghost synced to mission time, with per-checkpoint split deltas.
+// ---------------------------------------------------------------------------
+export interface RaceTrace {
+  /** samples with t normalized to 0 at gig start */
+  samples: Sample[];
+  /** mission-time each checkpoint was first entered (NaN if never) */
+  cpTimes: number[];
+}
+
+export const raceGhost = {
+  traces: new Map<string, RaceTrace>(),
+  recordFrom: -1, // replay.clock at gig start (-1 = idle)
+  active: null as RaceTrace | null,
+  playT: 0,
+  /** latest checkpoint split: player elapsed - ghost time at that checkpoint */
+  delta: null as number | null,
+  deltaAt: 0,
+};
+
+// debug/verification aid
+(window as unknown as { __raceGhost: unknown }).__raceGhost = raceGhost;
+
+const CHECKPOINT_R2 = 16 * 16; // mirrors missions.ts CHECKPOINT_R
+
+export function raceBeginGig(): void {
+  raceGhost.recordFrom = replay.clock;
+  raceGhost.delta = null;
+}
+
+/** Slice the just-finished run out of the replay buffer; keep it when it's
+ *  the gig's best (or the first trace we have for it). */
+export function raceEndGig(
+  defId: string,
+  checkpoints: { x: number; z: number }[],
+  elapsed: number,
+  isBest: boolean,
+): void {
+  const from = raceGhost.recordFrom;
+  raceGhost.recordFrom = -1;
+  if (from < 0) return;
+  if (!isBest && raceGhost.traces.has(defId)) return;
+  const samples = replay.buf
+    .filter((s) => s.t >= from - 0.001 && s.t <= from + elapsed + 0.5)
+    .map((s) => ({ ...s, t: s.t - from }));
+  if (samples.length < 8) return;
+  const cpTimes = checkpoints.map((cp) => {
+    for (const s of samples)
+      if ((s.x - cp.x) ** 2 + (s.z - cp.z) ** 2 < CHECKPOINT_R2) return s.t;
+    return NaN;
+  });
+  raceGhost.traces.set(defId, { samples, cpTimes });
+}
+
+export function raceStartPlayback(defId: string): void {
+  raceGhost.active = raceGhost.traces.get(defId) ?? null;
+  raceGhost.playT = 0;
+}
+
+export function raceStopPlayback(): void {
+  raceGhost.active = null;
+}
+
+export function raceCheckpointSplit(idx: number, elapsed: number): void {
+  const t = raceGhost.active?.cpTimes[idx];
+  if (t !== undefined && !Number.isNaN(t)) {
+    raceGhost.delta = elapsed - t;
+    raceGhost.deltaAt = performance.now();
+  }
+}
+
+function buildGhost(color = "#8fd8ff", emissive = "#3fa8e0"): THREE.Group {
   const g = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({
-    color: "#8fd8ff",
-    emissive: "#3fa8e0",
+    color,
+    emissive,
     emissiveIntensity: 0.7,
     transparent: true,
     opacity: 0.42,
@@ -62,8 +135,11 @@ function buildGhost(): THREE.Group {
 
 export function ReplayGhost() {
   const group = useRef<THREE.Group>(null);
+  const raceGroup = useRef<THREE.Group>(null);
   const sampleAcc = useRef(0);
-  const ghost = useMemo(buildGhost, []);
+  const ghost = useMemo(() => buildGhost(), []);
+  // gold = the best line
+  const racer = useMemo(() => buildGhost("#ffd27a", "#d99a2b"), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -94,6 +170,40 @@ export function ReplayGhost() {
         h: playerState.heading,
       });
       if (replay.buf.length > MAX_SAMPLES) replay.buf.shift();
+    }
+
+    // ---- race ghost playback (best line of the active gig) ----
+    const rg = raceGroup.current;
+    if (rg) {
+      const trace = raceGhost.active;
+      if (!trace || trace.samples.length < 2) {
+        rg.visible = false;
+      } else {
+        raceGhost.playT += dt;
+        const ss = trace.samples;
+        const last = ss[ss.length - 1].t;
+        rg.visible = raceGhost.playT <= last + 0.5; // hide once the ghost finishes
+        if (rg.visible) {
+          let j = ss.length - 1;
+          while (j > 0 && ss[j - 1].t > raceGhost.playT) j--;
+          const sa = ss[Math.max(0, j - 1)],
+            sb = ss[j];
+          const sf = THREE.MathUtils.clamp(
+            (raceGhost.playT - sa.t) / Math.max(1e-6, sb.t - sa.t),
+            0,
+            1,
+          );
+          rg.position.set(
+            THREE.MathUtils.lerp(sa.x, sb.x, sf),
+            THREE.MathUtils.lerp(sa.y, sb.y, sf),
+            THREE.MathUtils.lerp(sa.z, sb.z, sf),
+          );
+          let rh = sb.h - sa.h;
+          while (rh > Math.PI) rh -= Math.PI * 2;
+          while (rh < -Math.PI) rh += Math.PI * 2;
+          rg.rotation.y = sa.h + rh * sf;
+        }
+      }
     }
 
     // playback
@@ -129,5 +239,10 @@ export function ReplayGhost() {
     g.rotation.y = a.h + dh * f;
   });
 
-  return <primitive ref={group} object={ghost} visible={false} />;
+  return (
+    <>
+      <primitive ref={group} object={ghost} visible={false} />
+      <primitive ref={raceGroup} object={racer} visible={false} />
+    </>
+  );
 }

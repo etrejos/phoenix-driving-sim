@@ -13,7 +13,7 @@ import { trafficState } from "../traffic/registry";
 import { dayNight, formatClock } from "../world/dayNight";
 import { weather } from "../world/weather";
 import { wanted } from "../traffic/wanted";
-import { replay } from "../vehicle/ReplayGhost";
+import { raceGhost, replay } from "../vehicle/ReplayGhost";
 import { streetAt } from "../world/streetNames";
 import {
   bestTime,
@@ -39,6 +39,7 @@ export function HUD() {
   const [stars, setStars] = useState(0);
   const [citation, setCitation] = useState(false);
   const [replaying, setReplaying] = useState(false);
+  const [split, setSplit] = useState<number | null>(null);
   const [street, setStreet] = useState<string | null>(null);
   const [cross, setCross] = useState<string | null>(null);
   const [district, setDistrict] = useState("Downtown");
@@ -68,6 +69,11 @@ export function HUD() {
       setStars(wanted.level);
       setCitation(performance.now() - wanted.citationAt < 4000);
       setReplaying(replay.playing);
+      setSplit(
+        raceGhost.delta !== null && performance.now() - raceGhost.deltaAt < 4000
+          ? raceGhost.delta
+          : null,
+      );
       const si = streetAt(
         playerState.pos.x,
         playerState.pos.z,
@@ -399,6 +405,14 @@ export function HUD() {
           </div>
         </div>
       )}
+      {mission.phase === "active" &&
+        mission.mode === "gig" &&
+        split !== null && (
+          <div className={`hud-split ${split > 0 ? "behind" : "ahead"}`}>
+            Δ {split > 0 ? "+" : ""}
+            {split.toFixed(1)}s
+          </div>
+        )}
       {mission.phase === "active" && mission.mode === "escape" && (
         <div className="hud-mission">
           <div className="title">escape the heat</div>

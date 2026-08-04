@@ -3,6 +3,13 @@ import { CITY, type Lane, type Vec2 } from "../world/cityModel";
 import { playerState } from "../vehicle/PlayerCar";
 import { wanted } from "../traffic/wanted";
 import { emergencyUnits } from "../traffic/Emergency";
+import {
+  raceBeginGig,
+  raceCheckpointSplit,
+  raceEndGig,
+  raceStartPlayback,
+  raceStopPlayback,
+} from "../vehicle/ReplayGhost";
 
 // ---------------------------------------------------------------------------
 // Gigs: point-to-point checkpoint runs routed over the live lane graph.
@@ -121,6 +128,10 @@ export const mission: MissionState = {
 
 // debug/verification aid
 (window as unknown as { __mission: typeof mission }).__mission = mission;
+(window as unknown as { __startMission: unknown }).__startMission = (
+  def: MissionDef,
+) => startMission(def);
+(window as unknown as { __missionDefs: unknown }).__missionDefs = MISSIONS;
 
 // ---------- versioned subscribe (same pattern as cityVersion) ----------
 const listeners = new Set<() => void>();
@@ -151,13 +162,17 @@ export function bestTime(id: string): number | null {
     return null;
   }
 }
-function recordBest(id: string, t: number) {
+function recordBest(id: string, t: number): boolean {
   try {
     const prev = bestTime(id);
-    if (prev === null || t < prev) localStorage.setItem(bestKey(id), String(t));
+    if (prev === null || t < prev) {
+      localStorage.setItem(bestKey(id), String(t));
+      return true;
+    }
   } catch {
     /* storage unavailable */
   }
+  return false;
 }
 
 // ---------- geometry helpers ----------
@@ -410,6 +425,9 @@ export function startMission(def: MissionDef): void {
   mission.elapsed = 0;
   mission.timeLeft = meters / def.speedTarget + def.slack;
   mission.message = "";
+  // race ghost: record this run; replay the gig's best line if we have one
+  raceBeginGig();
+  raceStartPlayback(def.id);
   bump();
 }
 
@@ -478,6 +496,7 @@ function updateEscape(dt: number): void {
 export function cancelMission(): void {
   if (mission.phase !== "active") return;
   if (mission.mode === "escape") wanted.decayT = 28;
+  raceStopPlayback();
   mission.mode = "gig";
   mission.phase = "idle";
   mission.def = null;
@@ -502,6 +521,7 @@ export function updateMission(dt: number): void {
     mission.phase = "failed";
     mission.timeLeft = 0;
     mission.message = "out of time";
+    raceStopPlayback();
     mission.settledAt = performance.now();
     bump();
     return;
@@ -511,11 +531,14 @@ export function updateMission(dt: number): void {
   const dx = playerState.pos.x - cp.x,
     dz = playerState.pos.z - cp.z;
   if (dx * dx + dz * dz < CHECKPOINT_R * CHECKPOINT_R) {
+    raceCheckpointSplit(mission.idx, mission.elapsed);
     mission.idx++;
     if (mission.idx >= mission.checkpoints.length) {
       mission.phase = "done";
       mission.message = `${mission.def.name} — ${mission.elapsed.toFixed(1)}s`;
-      recordBest(mission.def.id, mission.elapsed);
+      const isBest = recordBest(mission.def.id, mission.elapsed);
+      raceEndGig(mission.def.id, mission.checkpoints, mission.elapsed, isBest);
+      raceStopPlayback();
       mission.settledAt = performance.now();
     }
     bump();
