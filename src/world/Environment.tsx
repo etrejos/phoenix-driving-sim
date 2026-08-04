@@ -1,10 +1,82 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Sky } from "@react-three/drei";
 import * as THREE from "three";
 import { CITY } from "./cityModel";
 import { dayNight } from "./dayNight";
 import { weather } from "./weather";
+
+/** Deterministic dome of stars above the city (upper hemisphere shell). */
+function buildStars(cx: number, cz: number): THREE.Points {
+  const N = 1400;
+  const pos = new Float32Array(N * 3);
+  let seed = 42;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let i = 0; i < N; i++) {
+    const az = rnd() * Math.PI * 2;
+    const el = 0.12 + rnd() * (Math.PI / 2 - 0.12); // keep off the horizon glow
+    const r = 5200 + rnd() * 900;
+    pos[i * 3] = cx + Math.cos(az) * Math.cos(el) * r;
+    pos[i * 3 + 1] = Math.sin(el) * r;
+    pos[i * 3 + 2] = cz + Math.sin(az) * Math.cos(el) * r;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({
+    color: "#cfe0ff",
+    size: 7,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  return new THREE.Points(geo, mat);
+}
+
+/** Soft moon disc + halo as a camera-facing sprite texture. */
+function buildMoonSprite(): THREE.Sprite {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d")!;
+  const halo = g.createRadialGradient(128, 128, 30, 128, 128, 128);
+  halo.addColorStop(0, "rgba(210,225,255,0.55)");
+  halo.addColorStop(0.45, "rgba(190,210,250,0.16)");
+  halo.addColorStop(1, "rgba(190,210,250,0)");
+  g.fillStyle = halo;
+  g.fillRect(0, 0, 256, 256);
+  g.beginPath();
+  g.arc(128, 128, 34, 0, Math.PI * 2);
+  g.fillStyle = "#f2f5fb";
+  g.fill();
+  // mare shading
+  g.fillStyle = "rgba(160,175,205,0.5)";
+  for (const [x, y, r] of [
+    [118, 120, 7],
+    [138, 132, 5],
+    [126, 144, 4],
+    [142, 116, 4],
+  ]) {
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    fog: false,
+  });
+  const s = new THREE.Sprite(mat);
+  s.scale.setScalar(850);
+  return s;
+}
 
 const DAY_FOG = new THREE.Color("#e8c9a0");
 const NIGHT_FOG = new THREE.Color("#11141f");
@@ -26,6 +98,8 @@ export function SceneEnvironment() {
   const ambRef = useRef<THREE.AmbientLight>(null);
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const scene = useThree((s) => s.scene);
+  const stars = useMemo(() => buildStars(cx, cz), [cx, cz]);
+  const moon = useMemo(() => buildMoonSprite(), []);
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.1);
@@ -79,6 +153,19 @@ export function SceneEnvironment() {
     const hemi = hemiRef.current;
     if (hemi)
       hemi.intensity = THREE.MathUtils.lerp(1.0, 0.45, night) * (1 - 0.25 * h);
+
+    // stars fade in with full darkness, hidden by dust; slow celestial drift
+    const starMat = stars.material as THREE.PointsMaterial;
+    starMat.opacity = Math.max(0, night - 0.35) * 1.4 * (1 - h);
+    stars.rotation.y += dt * 0.004;
+    // moon rides the anti-sun path across the night
+    const moonMat = moon.material as THREE.SpriteMaterial;
+    moonMat.opacity = Math.max(0, night - 0.25) * 1.2 * (1 - h);
+    moon.position.set(
+      cx - sunX * 4600,
+      Math.max(-sunY, 0.14) * 3400,
+      cz - 3500,
+    );
   });
 
   return (
@@ -113,6 +200,9 @@ export function SceneEnvironment() {
         shadow-bias={-0.0004}
         target-position={[cx, 0, cz]}
       />
+
+      <primitive object={stars} />
+      <primitive object={moon} />
 
       {/* Desert valley floor */}
       <mesh rotation-x={-Math.PI / 2} position={[cx, -0.05, cz]} receiveShadow>
