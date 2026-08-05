@@ -22,9 +22,11 @@ import {
   ESCAPE_CLEAR_S,
   mission,
   nextMissionDef,
+  startDelivery,
   startEscape,
   startNextMission,
   useMissionVersion,
+  wallet,
 } from "../game/missions";
 
 export function HUD() {
@@ -57,6 +59,7 @@ export function HUD() {
       if (e.code === "Escape") setBigMap(false);
       if (e.code === "KeyG") startNextMission();
       if (e.code === "KeyP") startEscape();
+      if (e.code === "KeyB") startDelivery();
       if (e.code === "KeyX") cancelMission();
     };
     window.addEventListener("keydown", onKey);
@@ -381,6 +384,9 @@ export function HUD() {
           ★ {tokens.collected.size}/{TOKENS.length}
         </div>
       )}
+      {wallet.total > 0 && (
+        <div className="hud-wallet">$ {Math.round(wallet.total)}</div>
+      )}
       {performance.now() - tokens.lastAt < 4000 && (
         <div className="hud-token-toast">
           ★ copper star — {tokens.lastLabel} ({tokens.collected.size}/
@@ -424,6 +430,34 @@ export function HUD() {
           <div className={`hud-split ${split > 0 ? "behind" : "ahead"}`}>
             Δ {split > 0 ? "+" : ""}
             {split.toFixed(1)}s
+          </div>
+        )}
+      {mission.phase === "active" &&
+        mission.mode === "delivery" &&
+        mission.delivery && (
+          <div className="hud-mission">
+            <div className="title">
+              {mission.delivery.name} — stop {mission.stopIdx + 1}/
+              {mission.delivery.stops.length} →{" "}
+              {mission.delivery.stops[mission.stopIdx].label}
+            </div>
+            <div className="row">
+              <span>cargo {Math.round(mission.cargo)}%</span>
+              <span>
+                {mission.checkpoints[mission.idx]
+                  ? Math.round(
+                      Math.hypot(
+                        playerState.pos.x - mission.checkpoints[mission.idx].x,
+                        playerState.pos.z - mission.checkpoints[mission.idx].z,
+                      ),
+                    )
+                  : 0}
+                m
+              </span>
+              <span className={mission.timeLeft < 20 ? "time low" : "time"}>
+                {mission.timeLeft.toFixed(0)}s
+              </span>
+            </div>
           </div>
         )}
       {mission.phase === "active" && mission.mode === "escape" && (
@@ -491,10 +525,11 @@ export function HUD() {
           {mission.phase === "idle" && (
             <span className="next-gig">— next: {nextMissionDef().name}</span>
           )}
-          {mission.mode === "gig" && mission.phase !== "active" && (
+          {mission.phase !== "active" && (
             <span className="next-gig">
               {"  "}
-              <b>P</b> pursuit escape
+              <b>P</b> pursuit escape{"  "}
+              <b>B</b> courier
             </span>
           )}
           {mission.phase === "active" && (

@@ -243,6 +243,17 @@ canvas { display: block; }
   text-shadow: 0 1px 4px rgba(0,0,0,0.8);
 }
 
+.hud-wallet {
+  position: absolute;
+  top: 146px;
+  right: 24px;
+  font-size: 15px;
+  color: #7dd87d;
+  letter-spacing: 1px;
+  pointer-events: none;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+}
+
 .hud-controls .next-gig {
   color: #b8ab8f;
 }

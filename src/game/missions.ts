@@ -17,6 +17,51 @@ import {
 // are plain coordinates, so mid-run district rebuilds can't invalidate them.
 // ---------------------------------------------------------------------------
 
+export interface DeliveryDef {
+  id: string;
+  name: string;
+  stops: { x: number; z: number; label: string }[];
+  /** base $ + $ per routed meter, scaled by cargo condition at the end */
+  base: number;
+  perMeter: number;
+}
+
+export const DELIVERIES: DeliveryDef[] = [
+  {
+    id: "courier-loop",
+    name: "Courier Loop",
+    stops: [
+      { x: -1900, z: 370, label: "Wesley Bolin Plaza" },
+      { x: 678, z: 679, label: "Chase Field" },
+      { x: 6136, z: 1903, label: "Sky Harbor T4" },
+    ],
+    base: 40,
+    perMeter: 0.02,
+  },
+];
+
+// session earnings, persisted
+type Wallet = { total: number; v: number };
+export const wallet: Wallet = {
+  total: (() => {
+    try {
+      return parseFloat(localStorage.getItem("phx-earnings") ?? "0") || 0;
+    } catch {
+      return 0;
+    }
+  })(),
+  v: 0,
+};
+function pay(amount: number): void {
+  wallet.total += amount;
+  wallet.v++;
+  try {
+    localStorage.setItem("phx-earnings", String(wallet.total));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export interface MissionDef {
   id: string;
   name: string;
@@ -89,8 +134,8 @@ export const MISSIONS: MissionDef[] = [
 
 export interface MissionState {
   phase: "idle" | "active" | "done" | "failed";
-  /** gig = checkpoint run; escape = lose the 3-star pursuit in time */
-  mode: "gig" | "escape";
+  /** gig = checkpoint run; escape = lose the 3-star pursuit in time; delivery = multi-stop courier */
+  mode: "gig" | "escape" | "delivery";
   def: MissionDef | null;
   checkpoints: Vec2[];
   /** full routed lane polyline for guidance rendering */
@@ -103,6 +148,15 @@ export interface MissionState {
   escapeClear: number;
   /** escape mode: wanted.citations baseline at challenge start */
   escapeCites: number;
+  /** delivery mode */
+  delivery: DeliveryDef | null;
+  stopIdx: number;
+  /** cargo condition %, drops on crashes/citations */
+  cargo: number;
+  /** citations baseline at delivery start */
+  citeBase: number;
+  /** total routed meters across all legs (for payout) */
+  totalMeters: number;
   /** performance.now() stamp of the last done/failed transition */
   settledAt: number;
   message: string;
@@ -121,6 +175,11 @@ export const mission: MissionState = {
   pathMeters: 0,
   escapeClear: 0,
   escapeCites: 0,
+  delivery: null,
+  stopIdx: 0,
+  cargo: 100,
+  citeBase: 0,
+  totalMeters: 0,
   settledAt: 0,
   message: "",
   v: 0,
@@ -493,6 +552,118 @@ function updateEscape(dt: number): void {
     settleEscape("done", `shook the heat — ${mission.elapsed.toFixed(1)}s`);
 }
 
+// ---------- delivery chains (B): multi-stop courier, cargo condition ----------
+let prevDeliveryCrash = false;
+
+/** Route the leg to stop i from the player's position. */
+function routeDeliveryLeg(i: number): boolean {
+  const def = mission.delivery;
+  if (!def) return false;
+  const stop = def.stops[i];
+  const from = nearestLane(playerState.pos.x, playerState.pos.z);
+  const goal = nearestLane(stop.x, stop.z);
+  if (!from || !goal) return false;
+  const path = routeLanes(from.lane, goal.lane);
+  if (!path || path.length === 0) return false;
+  let meters = 0;
+  for (const l of path) meters += laneLength(l);
+  const finish = projectOntoLane(stop.x, stop.z, goal.lane.points);
+  const route: Vec2[] = [];
+  for (const l of path)
+    for (const p of l.points) {
+      const last = route[route.length - 1];
+      if (!last || last.x !== p.x || last.z !== p.z) route.push(p);
+    }
+  mission.checkpoints = sampleCheckpoints(path, meters, finish);
+  mission.route = route;
+  mission.idx = 0;
+  mission.pathMeters = meters;
+  mission.totalMeters += meters;
+  mission.timeLeft += meters / 12 + 40; // per-leg budget
+  mission.stopIdx = i;
+  return true;
+}
+
+export function startDelivery(): void {
+  if (mission.phase === "active") return;
+  mission.mode = "delivery";
+  mission.phase = "active";
+  mission.def = null;
+  mission.delivery = DELIVERIES[0];
+  mission.cargo = 100;
+  mission.citeBase = wanted.citations;
+  mission.totalMeters = 0;
+  mission.elapsed = 0;
+  mission.timeLeft = 0;
+  mission.message = "";
+  prevDeliveryCrash = false;
+  if (!routeDeliveryLeg(0)) {
+    mission.phase = "idle";
+    mission.mode = "gig";
+    mission.delivery = null;
+    mission.message = "can't route the first stop yet";
+    mission.settledAt = performance.now();
+  }
+  bump();
+}
+
+function settleDelivery(phase: "done" | "failed", message: string): void {
+  mission.phase = phase;
+  mission.message = message;
+  mission.settledAt = performance.now();
+  bump();
+}
+
+function updateDelivery(dt: number): void {
+  const def = mission.delivery;
+  if (!def) return;
+  mission.elapsed += dt;
+  mission.timeLeft -= dt;
+  if (mission.timeLeft <= 0) {
+    mission.timeLeft = 0;
+    settleDelivery("failed", "ran out of time — cargo returned");
+    return;
+  }
+  // cargo damage: crash edges -12, new citations -25
+  const crashed = playerState.crashed;
+  if (crashed && !prevDeliveryCrash) {
+    mission.cargo = Math.max(0, mission.cargo - 12);
+    bump();
+  }
+  prevDeliveryCrash = crashed;
+  if (wanted.citations > mission.citeBase) {
+    mission.citeBase = wanted.citations;
+    mission.cargo = Math.max(0, mission.cargo - 25);
+    bump();
+  }
+  const cp = mission.checkpoints[mission.idx];
+  if (!cp) return;
+  const dx = playerState.pos.x - cp.x,
+    dz = playerState.pos.z - cp.z;
+  if (dx * dx + dz * dz >= CHECKPOINT_R * CHECKPOINT_R) return;
+  mission.idx++;
+  if (mission.idx < mission.checkpoints.length) {
+    bump();
+    return;
+  }
+  // leg complete
+  if (mission.stopIdx + 1 >= def.stops.length) {
+    const payout = Math.round(
+      (def.base + def.perMeter * mission.totalMeters) * (mission.cargo / 100),
+    );
+    pay(payout);
+    recordBest(def.id, mission.elapsed);
+    settleDelivery(
+      "done",
+      `${def.name} — $${payout} (cargo ${Math.round(mission.cargo)}%)`,
+    );
+    return;
+  }
+  if (!routeDeliveryLeg(mission.stopIdx + 1))
+    settleDelivery("failed", "road network lost the next stop");
+  else bump();
+}
+
 export function cancelMission(): void {
   if (mission.phase !== "active") return;
   if (mission.mode === "escape") wanted.decayT = 28;
@@ -500,6 +671,7 @@ export function cancelMission(): void {
   mission.mode = "gig";
   mission.phase = "idle";
   mission.def = null;
+  mission.delivery = null;
   mission.checkpoints = [];
   mission.route = [];
   bump();
@@ -512,6 +684,10 @@ export function updateMission(dt: number): void {
   if (mission.phase !== "active") return;
   if (mission.mode === "escape") {
     updateEscape(dt);
+    return;
+  }
+  if (mission.mode === "delivery") {
+    updateDelivery(dt);
     return;
   }
   if (!mission.def) return;
