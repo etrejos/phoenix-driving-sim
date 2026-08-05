@@ -14,6 +14,7 @@ import { dayNight, formatClock } from "../world/dayNight";
 import { weather } from "../world/weather";
 import { wanted } from "../traffic/wanted";
 import { raceGhost, replay } from "../vehicle/ReplayGhost";
+import { TOKENS, tokens, useTokensVersion } from "../game/collectibles";
 import { streetAt } from "../world/streetNames";
 import {
   bestTime,
@@ -47,6 +48,7 @@ export function HUD() {
   const bigMapRef = useRef<HTMLCanvasElement>(null);
   useCityVersion(); // re-render as districts stream in
   useMissionVersion(); // re-render on mission transitions
+  useTokensVersion(); // re-render on token pickups
 
   // N toggles the full-metro map; Esc closes
   useEffect(() => {
@@ -374,6 +376,17 @@ export function HUD() {
       />
       <div className="hud-cam">{cam} cam</div>
       <div className="hud-car">{carName}</div>
+      {tokens.collected.size > 0 && (
+        <div className="hud-tokens">
+          ★ {tokens.collected.size}/{TOKENS.length}
+        </div>
+      )}
+      {performance.now() - tokens.lastAt < 4000 && (
+        <div className="hud-token-toast">
+          ★ copper star — {tokens.lastLabel} ({tokens.collected.size}/
+          {TOKENS.length})
+        </div>
+      )}
       {storm && <div className="hud-storm">⚠ haboob</div>}
       {stars > 0 && <div className="hud-wanted">{"★".repeat(stars)}</div>}
       {replaying && <div className="hud-replay">▶ replay</div>}

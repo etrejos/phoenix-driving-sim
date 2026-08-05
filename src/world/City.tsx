@@ -14,6 +14,7 @@ import { TempeLake } from "./TempeLake";
 import { Airport } from "./Airport";
 import { StackDeck } from "./StackDeck";
 import { MissionLayer } from "../game/MissionLayer";
+import { TokenLayer } from "../game/TokenLayer";
 import { Streetcar } from "../traffic/Streetcar";
 import { SceneEnvironment } from "./Environment";
 
@@ -41,6 +42,7 @@ export function City() {
       <TrafficSignals />
       <StackDeck />
       <MissionLayer />
+      <TokenLayer />
     </group>
   );
 }

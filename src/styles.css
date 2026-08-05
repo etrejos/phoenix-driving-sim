@@ -220,6 +220,29 @@ canvas { display: block; }
 .hud-split.ahead { color: #7dd87d; }
 .hud-split.behind { color: #ff8a70; }
 
+.hud-tokens {
+  position: absolute;
+  top: 122px;
+  right: 24px;
+  font-size: 15px;
+  color: #ffb35c;
+  letter-spacing: 1px;
+  pointer-events: none;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+}
+
+.hud-token-toast {
+  position: absolute;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 16px;
+  color: #ffb35c;
+  letter-spacing: 1px;
+  pointer-events: none;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+}
+
 .hud-controls .next-gig {
   color: #b8ab8f;
 }
